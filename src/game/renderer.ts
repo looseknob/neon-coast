@@ -1248,8 +1248,8 @@ export class NeonRenderer {
       }
     }
 
-    // Active & nearby floating rings over water cast shimmering cyan/pink vertical reflections!
-    const curIdx = game.isFreeMode ? 9999 : game.currentRingIndex;
+    // Active & nearby floating rings over water cast shimmering cyan/pink vertical reflections (hidden on TITLE menu)!
+    const curIdx = game.isFreeMode || game.mode === 'TITLE' ? 9999 : game.currentRingIndex;
     for (let i = Math.max(0, curIdx); i < Math.min(game.rings.length, curIdx + 6); i++) {
       const ring = game.rings[i];
       if (ring.passed) continue;
@@ -1561,7 +1561,7 @@ export class NeonRenderer {
       }
     }
 
-    if (!game.isFreeMode) {
+    if (!game.isFreeMode && game.mode !== 'TITLE') {
       for (const bl of game.balloons) {
         if (bl.collected || !bl.active) continue;
         const dx = bl.x - this.camX;
@@ -1573,7 +1573,7 @@ export class NeonRenderer {
       }
     }
 
-    if (!game.isFreeMode) {
+    if (!game.isFreeMode && game.mode !== 'TITLE') {
       for (const ring of game.rings) {
         // Keep recently passed rings briefly for white-flare + expanding shockwave animation!
         if (ring.passed) {
@@ -1587,8 +1587,7 @@ export class NeonRenderer {
         const ahead = ring.index - game.currentRingIndex;
         if (ahead < 0) continue;
         const isActive = ahead === 0;
-        if (game.mode !== 'TITLE' && ahead > 2 && !ring.isFinal) continue;
-        if (game.mode === 'TITLE' && ahead > 4 && !ring.isFinal) continue;
+        if (ahead > 2 && !ring.isFinal) continue;
         const dx = ring.x - this.camX;
         const dy = ring.y - this.camY;
         const dSq = dx * dx + dy * dy;
