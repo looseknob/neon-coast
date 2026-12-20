@@ -110,6 +110,8 @@ export interface Boat {
   maxY: number;
 }
 
+export type VehicleKind = 'sedan' | 'van' | 'taxi' | 'sports' | 'bus';
+
 export interface CarLight {
   axis: 'x' | 'y';
   x: number;
@@ -119,6 +121,17 @@ export interface CarLight {
   min: number;
   max: number;
   color: string;
+  kind?: VehicleKind;
+  bodyColor?: string;
+  headlight?: string;
+  taillight?: string;
+  baseSpeed?: number;
+  curSpeed?: number;
+  laneOffset?: number;
+  followBeach?: 'east' | 'west';
+  braking?: boolean;
+  length?: number;
+  width?: number;
 }
 
 export interface Ring {
@@ -229,7 +242,7 @@ export interface PlaneState {
   vy: number;
   vz: number;
   spinRate: number;
-  crashKind: 'none' | 'water' | 'tower' | 'bridge';
+  crashKind: 'none' | 'water' | 'ground' | 'tower' | 'bridge';
   nearMissCooldown: number;
 }
 
@@ -241,7 +254,7 @@ export interface SnapshotStats {
   bestCombo: number;
   balloonsHit: number;
   timeLeft: number;
-  crashKind: 'none' | 'water' | 'tower' | 'bridge';
+  crashKind: 'none' | 'water' | 'ground' | 'tower' | 'bridge';
   newBest: boolean;
   bestScore: number;
   saltyComment: string;

@@ -125,23 +125,33 @@ export function createCourse(world: WorldMap): Ring[] {
   });
 }
 
-// 6 curated, well-spaced bonus flamingo balloons tucked slightly off scenic ring-mode arcs
-// (Zero clutter, zero random scatter; disabled completely in Free Explore!)
+// 22 well-spaced pink Coco flamingo balloons tucked slightly off scenic ring-mode arcs
+// (Disabled completely in Free Explore; every balloon checks building clearance!)
 export function createBalloons(world: WorldMap): FlamingoBalloon[] {
   const course = createCourse(world);
   const specs: Array<{ ringA: number; ringB: number; lateral: number; dz: number; targetZ: number }> = [
-    // 1. Oceanfront surf detour between rings 3 & 4
-    { ringA: 2, ringB: 3, lateral: 210, dz: 6, targetZ: 148 },
-    // 2. North Shore lighthouse sweep between rings 8 & 9
-    { ringA: 7, ringB: 8, lateral: -220, dz: 10, targetZ: 164 },
-    // 3. Art Deco Hotel Strip balcony rise between rings 14 & 15
-    { ringA: 13, ringB: 14, lateral: 195, dz: 8, targetZ: 156 },
-    // 4. Harbor Port / South Bay entry between rings 20 & 21
-    { ringA: 19, ringB: 20, lateral: -215, dz: 10, targetZ: 168 },
-    // 5. Star Key / Midtown Causeway between rings 27 & 28
+    { ringA: 0, ringB: 1, lateral: 175, dz: 6, targetZ: 136 },
+    { ringA: 2, ringB: 3, lateral: -185, dz: 6, targetZ: 148 },
+    { ringA: 4, ringB: 5, lateral: 195, dz: 8, targetZ: 152 },
+    { ringA: 6, ringB: 7, lateral: -175, dz: 8, targetZ: 158 },
+    { ringA: 7, ringB: 8, lateral: 210, dz: 10, targetZ: 164 },
+    { ringA: 9, ringB: 10, lateral: -190, dz: 8, targetZ: 160 },
+    { ringA: 11, ringB: 12, lateral: 185, dz: 8, targetZ: 156 },
+    { ringA: 13, ringB: 14, lateral: -195, dz: 8, targetZ: 156 },
+    { ringA: 15, ringB: 16, lateral: 205, dz: 10, targetZ: 166 },
+    { ringA: 17, ringB: 18, lateral: -185, dz: 8, targetZ: 162 },
+    { ringA: 19, ringB: 20, lateral: 210, dz: 10, targetZ: 168 },
+    { ringA: 21, ringB: 22, lateral: -195, dz: 8, targetZ: 164 },
+    { ringA: 23, ringB: 24, lateral: 190, dz: 10, targetZ: 170 },
+    { ringA: 25, ringB: 26, lateral: -185, dz: 8, targetZ: 160 },
     { ringA: 26, ringB: 27, lateral: 205, dz: 8, targetZ: 156 },
-    // 6. Palm Links Golf Resort fairway glide between rings 34 & 35
-    { ringA: 33, ringB: 34, lateral: -190, dz: 12, targetZ: 212 },
+    { ringA: 28, ringB: 29, lateral: -195, dz: 10, targetZ: 168 },
+    { ringA: 30, ringB: 31, lateral: 185, dz: 10, targetZ: 174 },
+    { ringA: 32, ringB: 33, lateral: -190, dz: 10, targetZ: 188 },
+    { ringA: 33, ringB: 34, lateral: 190, dz: 12, targetZ: 212 },
+    { ringA: 35, ringB: 36, lateral: -180, dz: 10, targetZ: 196 },
+    { ringA: 37, ringB: 38, lateral: 175, dz: 8, targetZ: 182 },
+    { ringA: 38, ringB: 39, lateral: -165, dz: 8, targetZ: 176 },
   ];
 
   const balloons: FlamingoBalloon[] = [];

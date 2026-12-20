@@ -55,8 +55,9 @@ export class NeonCoastEngine {
   // Input state
   private keys = new Set<string>();
   private pointerActive = false;
-  private pointerX = 0; // -1..+1 relative to canvas center
-  private pointerY = 0; // -1..+1 relative to canvas center
+  private pointerX = 0; // -1..+1 steering command
+  private pointerY = 0; // -1..+1 steering command
+  private lastCursorPlaying = false;
 
   // Bound event listeners for clean teardown
   private onKeyDownBound: (e: KeyboardEvent) => void;
@@ -88,7 +89,9 @@ export class NeonCoastEngine {
     this.onKeyUpBound = this.handleKeyUp.bind(this);
     this.onPointerMoveBound = this.handlePointerMove.bind(this);
     this.onPointerLeaveBound = () => {
-      this.pointerActive = false;
+      if (document.pointerLockElement !== this.renderer.canvas) {
+        this.pointerActive = false;
+      }
     };
     this.onPointerDownBound = this.handlePointerDown.bind(this);
     this.onUnlockAudioBound = () => {
@@ -206,6 +209,7 @@ export class NeonCoastEngine {
 
     this.triggerSalty('takeoff', 3.4);
     this.showRadioLine(this.audio.getStation().djLines[0], 3.8);
+    this.tryRequestPointerLock();
   }
 
   public startFreeMode(): void {
@@ -229,6 +233,7 @@ export class NeonCoastEngine {
 
     this.triggerSalty('freeExplore', 3.8, true);
     this.showRadioLine('FREE EXPLORE: NO CLOCK, ALL SKYLINE.', 4.0);
+    this.tryRequestPointerLock();
   }
 
   public togglePause(): void {
@@ -240,7 +245,24 @@ export class NeonCoastEngine {
     } else if (s.mode === 'PAUSED') {
       s.mode = s.pausedFrom;
       this.audio.setPaused(false);
+      this.tryRequestPointerLock();
     }
+  }
+
+  public returnToTitle(): void {
+    this.audio.setPaused(false);
+    const keepTime = this.state.time;
+    const fresh = this.createInitialState('TITLE', false);
+    fresh.time = keepTime;
+    this.state = fresh;
+    this.prevX = fresh.plane.x;
+    this.prevY = fresh.plane.y;
+    this.prevZ = fresh.plane.z;
+    this.keys.clear();
+    this.pointerActive = false;
+    this.pointerX = 0;
+    this.pointerY = 0;
+    this.releasePointerLock();
   }
 
   public cycleRadio(): void {
@@ -396,6 +418,10 @@ export class NeonCoastEngine {
     }
     if (this.state.mode === 'PAUSED' && code === 'Enter') {
       this.startNewFlight();
+      return;
+    }
+    if (this.state.mode === 'PAUSED' && code === 'KeyQ') {
+      this.returnToTitle();
     }
   }
 
@@ -404,13 +430,54 @@ export class NeonCoastEngine {
   }
 
   private handlePointerMove(e: PointerEvent): void {
-    const rect = this.renderer.canvas.getBoundingClientRect();
+    const canvas = this.renderer.canvas;
+    const isPlaying = this.state.mode === 'PLAYING' || this.state.mode === 'TAKEOFF';
+    if (isPlaying && document.pointerLockElement === canvas) {
+      // Smooth camera-style mouse steering delta while cursor is locked to center
+      this.pointerActive = true;
+      this.pointerX = clamp(this.pointerX + e.movementX * 0.0038, -1, 1);
+      this.pointerY = clamp(this.pointerY + e.movementY * 0.0038, -1, 1);
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     this.pointerActive = true;
     const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
     this.pointerX = clamp(nx, -1, 1);
     this.pointerY = clamp(ny, -1, 1);
+  }
+
+  private tryRequestPointerLock(): void {
+    const canvas = this.renderer.canvas;
+    if (document.pointerLockElement === canvas) return;
+    try {
+      const maybePromise = canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      maybePromise?.catch?.(() => {});
+    } catch {
+      // Sandboxed iframes may block pointer lock; fallback relative steering remains active.
+    }
+  }
+
+  private releasePointerLock(): void {
+    if (document.pointerLockElement === this.renderer.canvas) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // Ignore browser exit errors.
+      }
+    }
+  }
+
+  private syncCursorAndLock(): void {
+    const isFlying = this.state.mode === 'PLAYING' || this.state.mode === 'TAKEOFF';
+    if (isFlying !== this.lastCursorPlaying) {
+      this.lastCursorPlaying = isFlying;
+      this.renderer.canvas.classList.toggle('nc-playing', isFlying);
+      if (!isFlying) {
+        this.releasePointerLock();
+      }
+    }
   }
 
   private handlePointerDown(e: PointerEvent): void {
@@ -453,7 +520,9 @@ export class NeonCoastEngine {
         this.startNewFlight();
       }
     } else if (this.state.mode === 'PAUSED') {
-      if (hit(UI_BOUNDS.pauseReplayBtn)) {
+      if (hit(UI_BOUNDS.pauseMenuBtn)) {
+        this.returnToTitle();
+      } else if (hit(UI_BOUNDS.pauseReplayBtn)) {
         this.startNewFlight();
       } else if (unlocked && hit(UI_BOUNDS.pauseFreeBtn)) {
         this.startFreeMode();
@@ -464,6 +533,9 @@ export class NeonCoastEngine {
       // Clicking the top-left radio box switches stations immediately without pausing
       this.cycleRadio();
     } else {
+      if (this.state.mode === 'PLAYING' || this.state.mode === 'TAKEOFF') {
+        this.tryRequestPointerLock();
+      }
       this.handlePointerMove(e);
     }
   }
@@ -474,6 +546,7 @@ export class NeonCoastEngine {
     this.lastTs = ts;
 
     this.update(dt);
+    this.syncCursorAndLock();
     this.renderer.render(this.world, this.state);
 
     this.rafId = window.requestAnimationFrame((t) => this.loop(t));
@@ -511,16 +584,145 @@ export class NeonCoastEngine {
       }
     }
 
-    // Animate glowing traffic light streams on Causeways, Neon Strip & Harbor Blvd
-    for (const car of s.cars) {
+    // Animate 240 vehicles with lane discipline, red-light intersection stops & safe spacing
+    const intXs = [2304, 3456, 4608, 5184]; // [288, 432, 576, 648] * 8
+    const intYs = [4480, 6016, 7360, 9088, 10880]; // [560, 752, 920, 1136, 1360] * 8
+    const cars = s.cars;
+    const nCars = cars.length;
+    const worldTime = s.time;
+    const stopPad = 78;
+    const slowPad = 210;
+
+    for (let i = 0; i < nCars; i++) {
+      const car = cars[i];
+      const base = car.baseSpeed ?? car.speed;
+      const dir = base >= 0 ? 1 : -1;
+      const maxSpd = Math.abs(base);
+      let targetSpd = maxSpd;
+      let braking = false;
+
+      // Ground-level mainland cars obey intersection traffic lights
+      if (car.z <= 12 && !car.followBeach) {
+        if (car.axis === 'x') {
+          const cy = car.y;
+          let iyIdx = -1;
+          for (let k = 0; k < intYs.length; k++) {
+            if (Math.abs(cy - intYs[k]) < 48) {
+              iyIdx = k;
+              break;
+            }
+          }
+          if (iyIdx >= 0) {
+            for (let j = 0; j < intXs.length; j++) {
+              const dist = (intXs[j] - car.x) * dir;
+              if (dist > 0 && dist < slowPad) {
+                const ph = (worldTime + j * 2.1 + iyIdx * 1.7) % 12;
+                const mustStop = ph >= 5.2;
+                if (mustStop && dist > stopPad * 0.6) {
+                  if (dist <= stopPad) {
+                    targetSpd = 0;
+                    braking = true;
+                  } else {
+                    const f = (dist - stopPad) / (slowPad - stopPad);
+                    targetSpd = Math.min(targetSpd, maxSpd * f * 0.72);
+                    braking = true;
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          const cx = car.x;
+          let ixIdx = -1;
+          for (let k = 0; k < intXs.length; k++) {
+            if (Math.abs(cx - intXs[k]) < 48) {
+              ixIdx = k;
+              break;
+            }
+          }
+          if (ixIdx >= 0) {
+            for (let j = 0; j < intYs.length; j++) {
+              const dist = (intYs[j] - car.y) * dir;
+              if (dist > 0 && dist < slowPad) {
+                const ph = (worldTime + ixIdx * 2.1 + j * 1.7) % 12;
+                const mustStop = ph < 6.0 || ph >= 11.2;
+                if (mustStop && dist > stopPad * 0.6) {
+                  if (dist <= stopPad) {
+                    targetSpd = 0;
+                    braking = true;
+                  } else {
+                    const f = (dist - stopPad) / (slowPad - stopPad);
+                    targetSpd = Math.min(targetSpd, maxSpd * f * 0.72);
+                    braking = true;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Same-lane vehicle spacing so queued cars never overlap at red lights
+      const myLen = car.length ?? 24;
+      for (let j = 0; j < nCars; j++) {
+        if (i === j) continue;
+        const other = cars[j];
+        if (other.axis !== car.axis || other.followBeach !== car.followBeach) continue;
+        const oBase = other.baseSpeed ?? other.speed;
+        if ((oBase >= 0 ? 1 : -1) !== dir) continue;
+        if (Math.abs(other.z - car.z) > 6) continue;
+        if (car.axis === 'x') {
+          if (Math.abs(other.y - car.y) > 16) continue;
+          const gap = (other.x - car.x) * dir;
+          const minGap = (myLen + (other.length ?? 24)) * 0.78 + 26;
+          if (gap > 0 && gap < minGap + 88) {
+            if (gap <= minGap) {
+              targetSpd = 0;
+              braking = true;
+            } else {
+              const f = (gap - minGap) / 88;
+              targetSpd = Math.min(targetSpd, maxSpd * f);
+              if (f < 0.75) braking = true;
+            }
+          }
+        } else {
+          if (!car.followBeach && Math.abs(other.x - car.x) > 16) continue;
+          if (car.followBeach && Math.abs((other.laneOffset ?? 0) - (car.laneOffset ?? 0)) > 16) continue;
+          const gap = (other.y - car.y) * dir;
+          const minGap = (myLen + (other.length ?? 24)) * 0.78 + 26;
+          if (gap > 0 && gap < minGap + 88) {
+            if (gap <= minGap) {
+              targetSpd = 0;
+              braking = true;
+            } else {
+              const f = (gap - minGap) / 88;
+              targetSpd = Math.min(targetSpd, maxSpd * f);
+              if (f < 0.75) braking = true;
+            }
+          }
+        }
+      }
+
+      const prevMag = Math.abs(car.curSpeed ?? car.speed);
+      const accel = targetSpd < prevMag ? 340 : 185;
+      const nextMag = prevMag + Math.max(-accel * dt, Math.min(accel * dt, targetSpd - prevMag));
+      car.curSpeed = dir * nextMag;
+      car.speed = car.curSpeed;
+      car.braking = braking || nextMag < maxSpd * 0.35;
+
       if (car.axis === 'x') {
-        car.x += car.speed * dt;
+        car.x += car.curSpeed * dt;
         if (car.x > car.max) car.x = car.min;
         if (car.x < car.min) car.x = car.max;
       } else {
-        car.y += car.speed * dt;
+        car.y += car.curSpeed * dt;
         if (car.y > car.max) car.y = car.min;
         if (car.y < car.min) car.y = car.max;
+        if (car.followBeach === 'east') {
+          car.x = this.world.beachEastX(car.y) + (car.laneOffset ?? -820);
+        } else if (car.followBeach === 'west') {
+          car.x = this.world.beachWestX(car.y) + (car.laneOffset ?? 384);
+        }
       }
     }
 
@@ -670,11 +872,22 @@ export class NeonCoastEngine {
     if (this.keys.has('ArrowDown')) steerY += 1;
 
     if (steerX === 0 && steerY === 0 && this.pointerActive) {
-      const dzX = Math.abs(this.pointerX) < 0.07 ? 0 : (this.pointerX - Math.sign(this.pointerX) * 0.07) / 0.93;
-      const dzY = Math.abs(this.pointerY) < 0.09 ? 0 : (this.pointerY - Math.sign(this.pointerY) * 0.09) / 0.91;
-      // Non-linear response: buttery precision near center, responsive bank at edges
-      steerX = clamp(Math.sign(dzX) * Math.pow(Math.abs(dzX), 1.35), -1, 1);
-      steerY = clamp(Math.sign(dzY) * Math.pow(Math.abs(dzY), 1.3), -1, 1);
+      const locked = document.pointerLockElement === this.renderer.canvas;
+      const dxThresh = locked ? 0.015 : 0.035;
+      const dyThresh = locked ? 0.015 : 0.045;
+      const dzX = Math.abs(this.pointerX) < dxThresh ? 0 : (this.pointerX - Math.sign(this.pointerX) * dxThresh) / (1 - dxThresh);
+      const dzY = Math.abs(this.pointerY) < dyThresh ? 0 : (this.pointerY - Math.sign(this.pointerY) * dyThresh) / (1 - dyThresh);
+      // Responsive yet calm camera-style turn curve for relaxed scenic flying
+      steerX = clamp(Math.sign(dzX) * Math.pow(Math.abs(dzX), 1.25), -1, 1);
+      steerY = clamp(Math.sign(dzY) * Math.pow(Math.abs(dzY), 1.22), -1, 1);
+      if (locked) {
+        // Gentle self-centering when mouse stops moving so level flight feels natural
+        const decay = Math.exp(-dt * 2.4);
+        this.pointerX *= decay;
+        this.pointerY *= decay;
+        if (Math.abs(this.pointerX) < 0.005) this.pointerX = 0;
+        if (Math.abs(this.pointerY) < 0.005) this.pointerY = 0;
+      }
     }
 
     // W / S throttle control: releasing W or S smoothly eases throttle back to middle (0.5).
@@ -690,41 +903,50 @@ export class NeonCoastEngine {
     }
 
     const targetSpeed = FLIGHT.MIN_SPEED + p.throttle * (FLIGHT.MAX_SPEED - FLIGHT.MIN_SPEED);
-    p.speed += (targetSpeed - p.speed) * Math.min(1, dt * 3.6);
+    // Natural engine spool inertia + real climb/dive airspeed energy exchange
+    p.speed += (targetSpeed - p.speed) * Math.min(1, dt * 2.2);
+    p.speed = clamp(p.speed - Math.sin(p.pitch) * 165 * dt, FLIGHT.MIN_SPEED, FLIGHT.MAX_SPEED);
 
-    // Smooth arcade banking & turning (never twitchy or dizzying!)
-    const targetRoll = steerX * 0.65;
-    p.roll += (targetRoll - p.roll) * Math.min(1, dt * 6.5);
-    p.heading = normalizeAngle(p.heading + p.roll * 1.32 * dt);
+    // Authentic seaplane banking & coordinated sweeping turns with smooth aileron inertia
+    const targetRoll = steerX * 0.72;
+    p.roll += (targetRoll - p.roll) * Math.min(1, dt * 4.2);
+    const speedTurnScale = clamp(FLIGHT.CRUISE_SPEED / Math.max(150, p.speed), 0.74, 1.32);
+    p.heading = normalizeAngle(p.heading + Math.sin(p.roll) * 1.42 * speedTurnScale * dt);
 
-    // Smooth pitch (pointer/arrow UP = climb, DOWN = dive)
-    let targetPitch = clamp(-steerY * 0.38, -0.4, 0.4);
+    // Smooth elevator pitch (pointer/arrow UP = climb, DOWN = dive)
+    let targetPitch = clamp(-steerY * 0.42, -0.44, 0.44);
     const stallRatio = p.speed < FLIGHT.STALL_SPEED
       ? clamp((FLIGHT.STALL_SPEED - p.speed) / (FLIGHT.STALL_SPEED - FLIGHT.MIN_SPEED), 0, 1)
       : 0;
     if (stallRatio > 0) {
-      // Nose gently droops under low-airspeed stall so losing lift feels natural
-      targetPitch = Math.min(targetPitch, -0.06 - stallRatio * 0.24);
+      // Noticeable aerodynamic nose-drop when airspeed falls below stall threshold
+      targetPitch = Math.min(targetPitch, -0.14 - stallRatio * 0.34);
+      // Subtle wing-drop buffet during deeper stall
+      if (stallRatio > 0.32) {
+        p.roll = clamp(p.roll + Math.sin(s.time * 16.5) * 0.22 * stallRatio * dt, -0.95, 0.95);
+      }
     }
-    p.pitch += (targetPitch - p.pitch) * Math.min(1, dt * 5.2);
+    p.pitch += (targetPitch - p.pitch) * Math.min(1, dt * 3.8);
 
     const fwdX = Math.sin(p.heading);
     const fwdY = -Math.cos(p.heading);
     const horizSpeed = p.speed * Math.cos(p.pitch * 0.65);
     p.vx = fwdX * horizSpeed;
     p.vy = fwdY * horizSpeed;
-    p.vz = Math.sin(p.pitch) * p.speed * 0.95;
+    // Bank-induced vertical lift loss so steep turns gently dip unless you pull back
+    const bankLiftLoss = (1 - Math.cos(p.roll)) * 34;
+    p.vz = Math.sin(p.pitch) * p.speed * 0.95 - bankLiftLoss;
 
-    // Aerodynamic stall: flying below STALL_SPEED makes the plane sink & shake!
+    // Strong, convincing aerodynamic stall fall so stalling genuinely drops altitude until recovered
     if (stallRatio > 0) {
-      const stallSink = 28 + stallRatio * stallRatio * 120;
+      const stallSink = 48 + stallRatio * stallRatio * 185;
       p.vz -= stallSink;
       if (stallRatio > 0.22) {
-        s.shakeTimer = Math.max(s.shakeTimer, 0.09);
-        s.shakeMag = Math.max(s.shakeMag, 0.7 + stallRatio * 1.5);
+        s.shakeTimer = Math.max(s.shakeTimer, 0.10);
+        s.shakeMag = Math.max(s.shakeMag, 0.9 + stallRatio * 1.6);
       }
-      if (stallRatio > 0.28 && this.stallWarnCooldown <= 0) {
-        this.stallWarnCooldown = 3.6;
+      if (stallRatio > 0.25 && this.stallWarnCooldown <= 0) {
+        this.stallWarnCooldown = 3.2;
         this.triggerSalty('stall', 2.4, true);
       }
     }
@@ -809,12 +1031,12 @@ export class NeonCoastEngine {
     const curDot = dx * normX + dy * normY;
     const crossedPlane = (prevDot <= 0 && curDot >= 0) || (prevDot >= 0 && curDot <= 0);
 
-    const outerHitR = ring.radius + 32;
+    const outerHitR = ring.radius + 54;
     const insideDirect = dist3 <= outerHitR;
     let passed = false;
     let radialDist = Math.hypot(dx, dy, dz);
 
-    if (crossedPlane && Math.abs(curDot - prevDot) < 380) {
+    if (crossedPlane && Math.abs(curDot - prevDot) < 420) {
       const denom = curDot - prevDot;
       const t = Math.abs(denom) < 0.0001 ? 0.5 : clamp(-prevDot / denom, 0, 1);
       const ix = this.prevX + (p.x - this.prevX) * t - ring.x;
@@ -824,7 +1046,7 @@ export class NeonCoastEngine {
       if (radialDist <= outerHitR) {
         passed = true;
       }
-    } else if (insideDirect && Math.abs(curDot) < 76) {
+    } else if (insideDirect && Math.abs(curDot) < 104) {
       passed = true;
     }
 
@@ -841,9 +1063,9 @@ export class NeonCoastEngine {
       const fwdY = -Math.cos(p.heading);
       const aheadDot = (toRingX * fwdX + toRingY * fwdY) / Math.max(1, dist2);
 
-      // Only trigger miss countdown when genuinely past or way off course
-      const flewPast = aheadDot < -0.35 && dist2 > 260 && dist2 < 2600;
-      const wanderedFar = dist2 > 3400 && aheadDot < 0.15;
+      // Generous grace margin before marking a ring missed so you can bank around comfortably
+      const flewPast = aheadDot < -0.45 && dist2 > 380 && dist2 < 2800;
+      const wanderedFar = dist2 > 3800 && aheadDot < 0.15;
 
       if (flewPast || wanderedFar) {
         if (!s.isOffTrack) {
@@ -870,7 +1092,7 @@ export class NeonCoastEngine {
 
   private onRingPassed(ring: Ring, radialDist: number): void {
     const s = this.state;
-    const isPerfect = radialDist <= ring.innerRadius + 12;
+    const isPerfect = radialDist <= ring.innerRadius + 24;
 
     ring.passed = true;
     ring.passedAt = s.time;
@@ -896,8 +1118,8 @@ export class NeonCoastEngine {
       s.timeLeft += bonusSec;
       s.flashColor = '#e8ffff';
       s.flashAlpha = 0.34;
-      s.shakeTimer = 0.16;
-      s.shakeMag = 3.6;
+      s.shakeTimer = 0.12;
+      s.shakeMag = 1.4;
       this.audio.playRingPass(true, s.combo);
       this.spawnBurst(ring.x, ring.y, ring.z, 44, shardCols, 185, 3.8, 0.9, 'spark');
       this.addPopup(
@@ -920,8 +1142,8 @@ export class NeonCoastEngine {
       s.timeLeft += FLIGHT.RING_TIME_BONUS;
       s.flashColor = ring.kind === 'pink' ? '#ff96d6' : '#c8ffff';
       s.flashAlpha = 0.24;
-      s.shakeTimer = 0.11;
-      s.shakeMag = 2.0;
+      s.shakeTimer = 0.08;
+      s.shakeMag = 0.7;
       this.audio.playRingPass(false, 0);
       this.spawnBurst(ring.x, ring.y, ring.z, 28, shardCols, 138, 3.2, 0.72, 'spark');
       this.addPopup(
@@ -969,10 +1191,10 @@ export class NeonCoastEngine {
     const s = this.state;
     const p = s.plane;
 
-    // 1. Water crash check
+    // 1. Sea vs Ground collision check (distinct splashdown vs belly-skid!)
     if (p.z <= FLIGHT.WATER_CRASH_ALT) {
       const water = this.world.isWaterAt(p.x, p.y);
-      this.startCrash(water ? 'water' : 'tower');
+      this.startCrash(water ? 'water' : 'ground');
       return;
     }
 
@@ -983,8 +1205,8 @@ export class NeonCoastEngine {
       const dx = Math.abs(p.x - b.x);
       const dy = Math.abs(p.y - b.y);
       const roofH = b.h + (b.stepTier ? (b.isHotel ? 15 : 34) : 0);
-      if (p.z < roofH + 4) {
-        if (dx < hw + 8 && dy < hd + 8) {
+      if (p.z < roofH - 6) {
+        if (dx < hw - 4 && dy < hd - 4) {
           this.startCrash('tower');
           return;
         }
@@ -992,8 +1214,8 @@ export class NeonCoastEngine {
           p.nearMissCooldown = 2.5;
           s.lastNearMissTime = s.time;
           s.score += 50;
-          s.shakeTimer = 0.16;
-          s.shakeMag = 2.2;
+          s.shakeTimer = 0.10;
+          s.shakeMag = 0.8;
           this.audio.playNearMiss();
           this.addPopup('NEAR MISS!', '+50', PAL.TEXT_PINK_BRIGHT, 1, 1.1);
           this.triggerSalty('nearMiss', 2.4, true);
@@ -1005,12 +1227,12 @@ export class NeonCoastEngine {
     for (const br of this.world.bridges) {
       if (p.x >= br.x1 && p.x <= br.x2) {
         const dy = Math.abs(p.y - br.y);
-        if (dy < br.width * 0.5 + 6 && p.z < br.deckHeight + 8 && p.z > br.deckHeight - 16) {
+        if (dy < br.width * 0.45 && p.z < br.deckHeight + 4 && p.z > br.deckHeight - 12) {
           this.startCrash('bridge');
           return;
         }
         for (const px of br.pylonXs) {
-          if (Math.abs(p.x - px) < 22 && dy < br.width * 0.5 + 8 && p.z < br.pylonHeight + 8) {
+          if (Math.abs(p.x - px) < 14 && dy < br.width * 0.45 && p.z < br.pylonHeight - 6) {
             this.startCrash('bridge');
             return;
           }
@@ -1038,30 +1260,59 @@ export class NeonCoastEngine {
     }
   }
 
-  private startCrash(kind: 'water' | 'tower' | 'bridge'): void {
+  private startCrash(kind: 'water' | 'ground' | 'tower' | 'bridge'): void {
     const s = this.state;
     const p = s.plane;
     s.mode = 'CRASHING';
     s.crashTimer = 0;
     p.crashKind = kind;
-    p.spinRate = Math.random() < 0.5 ? -5.8 : 5.8;
-    s.shakeTimer = 0.9;
-    s.shakeMag = kind === 'water' ? 5.5 : 7.5;
-    s.flashColor = kind === 'water' ? '#6df7ff' : '#ff4fb8';
-    s.flashAlpha = 0.65;
+    p.spinRate =
+      kind === 'water'
+        ? (Math.random() < 0.5 ? -0.9 : 0.9)
+        : kind === 'ground'
+        ? (Math.random() < 0.5 ? -2.2 : 2.2)
+        : (Math.random() < 0.5 ? -5.8 : 5.8);
+    s.shakeTimer = kind === 'water' ? 0.65 : kind === 'ground' ? 0.75 : 0.95;
+    s.shakeMag = kind === 'water' ? 4.2 : kind === 'ground' ? 5.2 : 7.8;
+    s.flashColor =
+      kind === 'water'
+        ? '#5ef6ff'
+        : kind === 'ground'
+        ? '#ffa6dc'
+        : kind === 'bridge'
+        ? '#e8ffff'
+        : '#ff3ea8';
+    s.flashAlpha = kind === 'water' ? 0.56 : 0.68;
 
     this.audio.playCrash(kind === 'water');
     this.triggerSalty(
-      kind === 'water' ? 'crashWater' : kind === 'bridge' ? 'crashBridge' : 'crashTower',
+      kind === 'water'
+        ? 'crashWater'
+        : kind === 'ground'
+        ? 'crashTower'
+        : kind === 'bridge'
+        ? 'crashBridge'
+        : 'crashTower',
       4.5,
       true,
     );
 
     if (kind === 'water') {
-      this.spawnBurst(p.x, p.y, Math.max(4, p.z), 32, ['#6ef7ff', '#c8ffff', '#ff5ec0'], 115, 4, 1.1, 'splash');
+      // Dramatic sea foam fountain + ocean spray plumes
+      this.spawnBurst(p.x, p.y, Math.max(4, p.z), 42, ['#5ef6ff', '#d8ffff', '#ffffff', '#32d8f2'], 132, 4.5, 1.25, 'splash');
+      this.spawnBurst(p.x, p.y, Math.max(6, p.z + 4), 16, ['#e8ffff', '#8ef9ff'], 72, 6.5, 1.4, 'smoke');
+    } else if (kind === 'ground') {
+      // Asphalt skid sparks + neon-tinted dust plume
+      this.spawnBurst(p.x, p.y, Math.max(4, p.z), 28, ['#ffd670', '#ff64c4', '#ffffff'], 118, 3.0, 0.95, 'spark');
+      this.spawnBurst(p.x, p.y, Math.max(6, p.z + 3), 20, ['#482868', '#8a68a8', '#ff96d6'], 58, 7.5, 1.5, 'smoke');
+    } else if (kind === 'bridge') {
+      // Sharp metallic spark shower
+      this.spawnBurst(p.x, p.y, p.z, 38, ['#e8ffff', '#5ef6ff', '#ff4fb8', '#ffffff'], 155, 3.4, 1.05, 'spark');
+      this.spawnBurst(p.x, p.y, p.z + 4, 12, ['#2a1842', '#52296e'], 48, 6.5, 1.4, 'smoke');
     } else {
-      this.spawnBurst(p.x, p.y, p.z, 34, ['#ff4fb8', '#ffdf78', '#7cf7ff', '#ffffff'], 135, 3.5, 1.0, 'spark');
-      this.spawnBurst(p.x, p.y, p.z + 4, 14, ['#2a1842', '#52296e'], 45, 7, 1.5, 'smoke');
+      // Tower impact: intense fiery neon-pink & cyan explosion + heavy dark smoke
+      this.spawnBurst(p.x, p.y, p.z, 44, ['#ff3ea8', '#ffdf78', '#5ef6ff', '#ffffff'], 165, 3.8, 1.15, 'spark');
+      this.spawnBurst(p.x, p.y, p.z + 6, 18, ['#1f0f38', '#4b1a66', '#ff4fb8'], 54, 8.2, 1.6, 'smoke');
     }
   }
 
@@ -1070,27 +1321,75 @@ export class NeonCoastEngine {
     const p = s.plane;
     s.crashTimer += dt;
 
-    p.roll += p.spinRate * dt;
-    p.heading += p.spinRate * 0.25 * dt;
-    p.pitch = Math.max(-0.55, p.pitch - dt * 0.45);
-    p.speed *= Math.max(0, 1 - dt * 2.2);
-    p.x += Math.sin(p.heading) * p.speed * dt;
-    p.y -= Math.cos(p.heading) * p.speed * dt;
-    p.z = Math.max(4, p.z - dt * 24);
+    if (p.crashKind === 'water') {
+      // Gentle wave-bobbing sea skim & deceleration with ocean spray wake
+      p.roll = Math.sin(s.crashTimer * 5.2) * 0.16;
+      p.heading += p.spinRate * 0.18 * dt;
+      p.pitch = Math.sin(s.crashTimer * 4.0) * 0.08 - 0.04;
+      p.speed *= Math.max(0, 1 - dt * 1.9);
+      p.x += Math.sin(p.heading) * p.speed * dt;
+      p.y -= Math.cos(p.heading) * p.speed * dt;
+      p.z = Math.max(4, 7 + Math.sin(s.crashTimer * 8.5) * 2.5);
 
-    // Trailing smoke puffs during spin
-    if (Math.random() < 0.65) {
-      this.spawnBurst(
-        p.x + Math.sin(p.heading) * 18,
-        p.y - Math.cos(p.heading) * 18,
-        p.z,
-        1,
-        p.crashKind === 'water' ? ['#7cf7ff', '#ffffff'] : ['#4b286b', '#ff56bc'],
-        18,
-        6,
-        0.9,
-        'smoke',
-      );
+      if (Math.random() < 0.72) {
+        this.spawnBurst(
+          p.x + Math.sin(p.heading) * 14,
+          p.y - Math.cos(p.heading) * 14,
+          Math.max(3, p.z - 1),
+          2,
+          ['#6ef7ff', '#e8ffff', '#ffffff'],
+          34,
+          4.2,
+          0.75,
+          'splash',
+        );
+      }
+    } else if (p.crashKind === 'ground') {
+      // Belly-skid across ground/asphalt throwing sparks & dust behind
+      p.roll = clamp(p.roll + p.spinRate * 0.55 * dt, -0.45, 0.45);
+      p.heading += p.spinRate * 0.32 * dt;
+      p.pitch = Math.max(-0.14, p.pitch - dt * 0.25);
+      p.speed *= Math.max(0, 1 - dt * 2.6);
+      p.x += Math.sin(p.heading) * p.speed * dt;
+      p.y -= Math.cos(p.heading) * p.speed * dt;
+      p.z = 6;
+
+      if (Math.random() < 0.78) {
+        this.spawnBurst(
+          p.x - Math.sin(p.heading) * 10,
+          p.y + Math.cos(p.heading) * 10,
+          5,
+          1,
+          Math.random() < 0.55 ? ['#ffd670', '#ff72c9'] : ['#52296e', '#7e5c9e'],
+          28,
+          4.8,
+          0.8,
+          Math.random() < 0.55 ? 'spark' : 'smoke',
+        );
+      }
+    } else {
+      // Tower / bridge aerial spin & falling debris trail
+      p.roll += p.spinRate * dt;
+      p.heading += p.spinRate * 0.25 * dt;
+      p.pitch = Math.max(-0.55, p.pitch - dt * 0.45);
+      p.speed *= Math.max(0, 1 - dt * 2.2);
+      p.x += Math.sin(p.heading) * p.speed * dt;
+      p.y -= Math.cos(p.heading) * p.speed * dt;
+      p.z = Math.max(4, p.z - dt * 24);
+
+      if (Math.random() < 0.7) {
+        this.spawnBurst(
+          p.x + Math.sin(p.heading) * 18,
+          p.y - Math.cos(p.heading) * 18,
+          p.z,
+          1,
+          ['#4b286b', '#ff56bc'],
+          18,
+          6,
+          0.9,
+          'smoke',
+        );
+      }
     }
 
     if (s.crashTimer >= 1.75) {
@@ -1098,7 +1397,7 @@ export class NeonCoastEngine {
     }
   }
 
-  private finishRun(nextMode: 'RESULT' | 'CLEAR', crashKind: 'none' | 'water' | 'tower' | 'bridge'): void {
+  private finishRun(nextMode: 'RESULT' | 'CLEAR', crashKind: 'none' | 'water' | 'ground' | 'tower' | 'bridge'): void {
     const s = this.state;
     s.mode = nextMode;
 
@@ -1152,6 +1451,7 @@ export class NeonCoastEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.releasePointerLock();
     if (this.rafId !== null) window.cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);

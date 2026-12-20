@@ -1,5 +1,9 @@
 export const BUF_W = 640;
 export const BUF_H = 360;
+// Crisp retro-HD pixel-art output (960x540 = exact 2x2 integer scale on 1920x1080!)
+export const RENDER_SCALE = 1.5;
+export const PHYS_W = Math.round(BUF_W * RENDER_SCALE);
+export const PHYS_H = Math.round(BUF_H * RENDER_SCALE);
 
 // Full-scale 16384x16384 coastal metropolis (1 unit = 0.25m -> 4.096 km x 4.096 km = 16.8 km^2),
 // backed by a crisp 4096x4096 painted ground map (1.0m per texel!).

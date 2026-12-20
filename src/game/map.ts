@@ -686,24 +686,145 @@ export function createWorldData(renderCanvas = true): WorldMap {
     { x: 1690 * S, y: 460 * S, vx: 0, vy: -82, len: 116, color: '#ff5ebc', wakePhase: 2.1, minY: 220 * S, maxY: 1080 * S },
   ];
 
-  // Traffic headlights/taillights flowing across all 3 causeways & boulevards
+  // Rich traffic network: 240 active vehicles in both directions across causeways,
+  // major mainland avenues/boulevards, and curved barrier-island coastal roads!
   const initialCars: CarLight[] = [];
-  for (let i = 0; i < 14; i++) {
-    initialCars.push({ axis: 'x', x: (740 + i * 42) * S, y: 1353 * S, z: 36, speed: 240 + (i % 3) * 35, min: 720 * S, max: 1270 * S, color: '#b5fcff' });
-    initialCars.push({ axis: 'x', x: (760 + i * 42) * S, y: 1367 * S, z: 36, speed: -(225 + (i % 3) * 35), min: 720 * S, max: 1270 * S, color: '#ff52b8' });
+  const sedanCols = ['#d8e6ff', '#8ee6ff', '#ff92cf', '#b9a6ff', '#62c8ff', '#ffd09c', '#a2ffd6'];
+  const sportsCols = ['#ff428e', '#2eeeff', '#ff5cc2', '#ffe04d', '#ff7048'];
+  const vanCols = ['#e6efff', '#c8d6f5', '#b8f0ff', '#f0d8ff'];
+  const busCols = ['#4ef0ff', '#ff64bc', '#f0f7ff'];
+
+  const pickVehicle = (seed: number, allowBus: boolean) => {
+    const r = ((seed * 2654435761) >>> 0) % 100;
+    if (allowBus && r < 9) {
+      return { kind: 'bus' as const, bodyColor: busCols[seed % busCols.length], length: 42, width: 12.5, speedMul: 0.72 };
+    }
+    if (r < 24) {
+      return { kind: 'taxi' as const, bodyColor: '#ffd43b', length: 24, width: 10.5, speedMul: 1.04 };
+    }
+    if (r < 42) {
+      return { kind: 'sports' as const, bodyColor: sportsCols[seed % sportsCols.length], length: 23, width: 10.5, speedMul: 1.24 };
+    }
+    if (r < 58) {
+      return { kind: 'van' as const, bodyColor: vanCols[seed % vanCols.length], length: 28, width: 11.5, speedMul: 0.88 };
+    }
+    return { kind: 'sedan' as const, bodyColor: sedanCols[seed % sedanCols.length], length: 23, width: 10.2, speedMul: 1.0 };
+  };
+
+  let vSeed = 11;
+  const addCar = (
+    axis: 'x' | 'y',
+    xDesign: number,
+    yDesign: number,
+    z: number,
+    dir: 1 | -1,
+    baseMag: number,
+    minDesign: number,
+    maxDesign: number,
+    allowBus: boolean,
+    followBeach?: 'east' | 'west',
+    laneOffset?: number,
+  ) => {
+    const v = pickVehicle(vSeed++, allowBus);
+    const mag = baseMag * v.speedMul * (0.92 + ((vSeed * 17) % 17) * 0.01);
+    const headlight = v.kind === 'sports' ? '#e8ffff' : '#fff3c4';
+    const taillight = '#ff2f6d';
+    const accent = dir > 0 ? (axis === 'x' ? '#b5fcff' : '#ff5ea8') : (axis === 'x' ? '#ff5ea8' : '#b5fcff');
+    initialCars.push({
+      axis,
+      x: xDesign * S,
+      y: yDesign * S,
+      z,
+      speed: dir * mag,
+      baseSpeed: dir * mag,
+      curSpeed: dir * mag,
+      min: minDesign * S,
+      max: maxDesign * S,
+      color: v.kind === 'sports' ? v.bodyColor : accent,
+      kind: v.kind,
+      bodyColor: v.bodyColor,
+      headlight,
+      taillight,
+      followBeach,
+      laneOffset,
+      braking: false,
+      length: v.length,
+      width: v.width,
+    });
+  };
+
+  // 1. Causeway bridges (elevated z = 30..36, buses allowed!) — 72 cars
+  const causeways = [
+    { y: 1360, z: 36, min: 720, max: 1270, off: 6.0, count: 14, spd: 260 },
+    { y: 920, z: 32, min: 730, max: 1255, off: 5.8, count: 12, spd: 245 },
+    { y: 560, z: 30, min: 730, max: 1255, off: 5.6, count: 10, spd: 235 },
+  ];
+  for (const cw of causeways) {
+    const span = cw.max - cw.min;
+    for (let i = 0; i < cw.count; i++) {
+      const f0 = cw.min + (i / cw.count) * span;
+      const f1 = cw.min + ((i + 0.48) / cw.count) * span;
+      addCar('x', f0, cw.y + cw.off, cw.z, 1, cw.spd, cw.min, cw.max, true);
+      addCar('x', f1, cw.y - cw.off, cw.z, -1, cw.spd * 0.96, cw.min, cw.max, true);
+    }
   }
-  for (let i = 0; i < 12; i++) {
-    initialCars.push({ axis: 'x', x: (750 + i * 48) * S, y: 914 * S, z: 32, speed: 220 + (i % 2) * 38, min: 730 * S, max: 1255 * S, color: '#ff96d3' });
-    initialCars.push({ axis: 'x', x: (775 + i * 48) * S, y: 926 * S, z: 32, speed: -(230 + (i % 2) * 34), min: 730 * S, max: 1255 * S, color: '#7df9ff' });
+
+  // 2. Verified unobstructed mainland E-W avenues (strictly ±3.2 lanes, 0 building/water hits!) — 80 cars
+  const ewRoads = [
+    { y: 1520, min: 198, max: 700, count: 6, spd: 198 },
+    { y: 1392, min: 432, max: 700, count: 4, spd: 192 },
+    { y: 1360, min: 206, max: 516, count: 4, spd: 205 },
+    { y: 1200, min: 240, max: 700, count: 6, spd: 200 },
+    { y: 1072, min: 206, max: 598, count: 5, spd: 190 },
+    { y: 1008, min: 192, max: 660, count: 6, spd: 200 },
+    { y: 920, min: 192, max: 540, count: 5, spd: 208 },
+    { y: 1264, min: 218, max: 486, count: 4, spd: 192 },
+  ];
+  for (const r of ewRoads) {
+    const span = r.max - r.min;
+    for (let i = 0; i < r.count; i++) {
+      const fx0 = r.min + ((i + 0.2) / r.count) * span;
+      const fx1 = r.min + ((i + 0.7) / r.count) * span;
+      addCar('x', fx0, r.y + 3.2, 6, 1, r.spd, r.min, r.max, r.y === 920 || r.y === 1360 || r.y === 1200);
+      addCar('x', fx1, r.y - 3.2, 6, -1, r.spd * 0.96, r.min, r.max, r.y === 920 || r.y === 1360 || r.y === 1200);
+    }
   }
-  for (let i = 0; i < 10; i++) {
-    initialCars.push({ axis: 'x', x: (750 + i * 52) * S, y: 554 * S, z: 30, speed: 210 + (i % 2) * 32, min: 730 * S, max: 1255 * S, color: '#8ef9ff' });
-    initialCars.push({ axis: 'x', x: (770 + i * 52) * S, y: 566 * S, z: 30, speed: -(218 + (i % 2) * 32), min: 730 * S, max: 1255 * S, color: '#ff6bc8' });
+
+  // 3. Verified unobstructed mainland N-S boulevards (avoiding buildings, Golf, Airport & Port!) — 52 cars
+  const nsRoads = [
+    { x: 288, min: 990, max: 1424, count: 5, spd: 190, allowBus: false },
+    { x: 288, min: 1456, max: 1730, count: 3, spd: 185, allowBus: false },
+    { x: 432, min: 1152, max: 1458, count: 4, spd: 196, allowBus: false },
+    { x: 504, min: 1284, max: 1720, count: 5, spd: 192, allowBus: false },
+    { x: 576, min: 1262, max: 1538, count: 3, spd: 204, allowBus: true },
+    { x: 648, min: 726, max: 938, count: 3, spd: 212, allowBus: true },
+    { x: 648, min: 1292, max: 1550, count: 3, spd: 212, allowBus: true },
+  ];
+  for (const r of nsRoads) {
+    const span = r.max - r.min;
+    for (let i = 0; i < r.count; i++) {
+      const fy0 = r.min + ((i + 0.15) / r.count) * span;
+      const fy1 = r.min + ((i + 0.65) / r.count) * span;
+      // Southbound (+Y) takes right-hand west lane (-3.2); Northbound (-Y) takes east lane (+3.2)
+      addCar('y', r.x - 3.2, fy0, 6, 1, r.spd, r.min, r.max, r.allowBus);
+      addCar('y', r.x + 3.2, fy1, 6, -1, r.spd * 0.97, r.min, r.max, r.allowBus);
+    }
   }
-  for (let i = 0; i < 18; i++) {
-    const ty = 280 + i * 70;
-    initialCars.push({ axis: 'y', x: (texBeachEastX(ty) - 76) * S, y: ty * S, z: 6, speed: i % 2 === 0 ? -195 : 195, min: 260 * S, max: 1520 * S, color: i % 2 === 0 ? '#a8fcff' : '#ff56bc' });
-    initialCars.push({ axis: 'y', x: 640 * S, y: ty * S, z: 6, speed: i % 2 === 0 ? 215 : -215, min: 340 * S, max: 1640 * S, color: i % 2 === 0 ? '#ff69c4' : '#c2feff' });
+
+  // 4. Curved barrier-island boulevards (verified 100% on asphalt, ZERO grass or runway crossings!) — 36 cars
+  const eastCount = 10;
+  for (let i = 0; i < eastCount; i++) {
+    const fy0 = 215 + (i / eastCount) * 1265;
+    const fy1 = 215 + ((i + 0.5) / eastCount) * 1265;
+    addCar('y', texBeachEastX(fy0) - 128.0, fy0, 6, 1, 192, 210, 1492, true, 'east', -128.0 * S);
+    addCar('y', texBeachEastX(fy1) - 120.0, fy1, 6, -1, 196, 210, 1492, true, 'east', -120.0 * S);
+  }
+  const westCount = 8;
+  for (let i = 0; i < westCount; i++) {
+    const fy0 = 230 + (i / westCount) * 1590;
+    const fy1 = 230 + ((i + 0.45) / westCount) * 1590;
+    addCar('y', texBeachWestX(fy0) + 44.0, fy0, 6, 1, 178, 210, 1840, false, 'west', 44.0 * S);
+    addCar('y', texBeachWestX(fy1) + 52.0, fy1, 6, -1, 182, 210, 1840, false, 'west', 52.0 * S);
   }
 
   // Build 4096x4096 water mask quickly from the 2048 design grid (2x2 blocks)
@@ -837,19 +958,26 @@ export function createWorldData(renderCanvas = true): WorldMap {
     traceMainland(2);
     ctx.clip();
 
-    // Soft organic park meadow patches & manicured coastal greenery across outer neighborhoods
-    for (let i = 0; i < 48; i++) {
+    // Soft layered coastal meadow contours across outer plains (smooth organic transitions)
+    for (let i = 0; i < 64; i++) {
       const gx = 150 + rng() * 540;
       const gy = 230 + rng() * 1600;
-      const rx = 28 + rng() * 68;
-      const ry = 22 + rng() * 56;
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(26, 98, 108, 0.36)' : 'rgba(14, 68, 86, 0.42)';
+      const rx = 24 + rng() * 62;
+      const ry = 18 + rng() * 52;
+      const ang = rng() * Math.PI;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(28, 108, 114, 0.30)' : i % 3 === 1 ? 'rgba(12, 64, 82, 0.34)' : 'rgba(22, 86, 104, 0.28)';
       ctx.beginPath();
-      ctx.ellipse(gx, gy, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.ellipse(gx, gy, rx, ry, ang, 0, Math.PI * 2);
       ctx.fill();
+      if (i % 2 === 0) {
+        ctx.fillStyle = 'rgba(46, 146, 142, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(gx - rx * 0.18, gy - ry * 0.16, rx * 0.56, ry * 0.52, ang, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
-    // Scenic curved residential lagoons / retention ponds on west mainland
+    // Scenic curved residential lagoons / retention ponds with banked stone rims & reeds
     for (const [lx, ly, lrX, lrY] of [
       [255, 1140, 28, 16],
       [265, 1340, 34, 18],
@@ -857,29 +985,85 @@ export function createWorldData(renderCanvas = true): WorldMap {
       [245, 1595, 22, 13],
       [435, 455, 24, 12],
     ]) {
-      ctx.fillStyle = '#0e4f68';
+      ctx.fillStyle = 'rgba(64, 120, 132, 0.42)';
       ctx.beginPath();
-      ctx.ellipse(lx, ly, lrX + 4, lrY + 3, 0.2, 0, Math.PI * 2);
+      ctx.ellipse(lx, ly, lrX + 6.5, lrY + 5, 0.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#26a8d4';
+      ctx.fillStyle = '#0c445c';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, lrX + 3.2, lrY + 2.4, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#209cc8';
       ctx.beginPath();
       ctx.ellipse(lx, ly, lrX, lrY, 0.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(182, 250, 255, 0.38)';
+      ctx.fillStyle = 'rgba(92, 238, 255, 0.34)';
       ctx.beginPath();
-      ctx.ellipse(lx - lrX * 0.25, ly - lrY * 0.22, lrX * 0.45, lrY * 0.35, 0.2, 0, Math.PI * 2);
+      ctx.ellipse(lx - lrX * 0.18, ly - lrY * 0.16, lrX * 0.62, lrY * 0.52, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(210, 252, 255, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(lx - lrX * 0.28, ly - lrY * 0.26, lrX * 0.28, lrY * 0.22, 0.2, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Subtle dark-slate Downtown Financial District apron (grounds the skyscrapers cleanly)
-    ctx.fillStyle = '#231b4e';
+    // Refined dark-slate Downtown Financial District apron with subtle granite joint grid
+    ctx.fillStyle = '#221a4b';
     roundRectTex(ctx, 325, 495, 392, 1020, 28);
     ctx.fill();
-    ctx.fillStyle = '#2a2059';
+    ctx.fillStyle = '#281e56';
     roundRectTex(ctx, 395, 610, 315, 760, 22);
     ctx.fill();
+    ctx.fillStyle = 'rgba(96, 86, 156, 0.12)';
+    for (let gy = 512; gy < 1500; gy += 16) ctx.fillRect(334, gy, 374, 0.6);
+    for (let gx = 336; gx < 710; gx += 18) ctx.fillRect(gx, 505, 0.6, 1000);
 
-    // Subtle manicured sidewalk blocks & asphalt parking lots (NO loud checkerboard borders!)
+    // Organic dark tree canopy clusters & fading suburban edges along west, north & south borders
+    for (let i = 0; i < 190; i++) {
+      const side = i % 3;
+      const gy = side === 0 ? 195 + rng() * 145 : side === 1 ? 1715 + rng() * 155 : 260 + rng() * 1540;
+      const mwx = texMainlandWestX(gy);
+      const gx = side === 2 ? mwx + 8 + rng() * 78 : mwx + 24 + rng() * (texMainlandEastX(gy) - mwx - 64);
+      const tr = 4.5 + rng() * 9.5;
+      ctx.fillStyle = 'rgba(6, 12, 28, 0.40)';
+      ctx.beginPath();
+      ctx.arc(gx + 2.0, gy + 2.2, tr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(13, 56, 64, 0.86)' : i % 3 === 1 ? 'rgba(18, 72, 76, 0.84)' : 'rgba(15, 48, 62, 0.84)';
+      ctx.beginPath();
+      ctx.arc(gx, gy, tr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(54, 146, 148, 0.34)';
+      ctx.beginPath();
+      ctx.arc(gx - tr * 0.24, gy - tr * 0.24, tr * 0.46, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Fine organic turf micro-grain across mainland plain (no blocky patches!)
+    for (let i = 0; i < 2200; i++) {
+      const sx = 120 + rng() * 640;
+      const sy = 195 + rng() * 1680;
+      const r = i % 3;
+      ctx.fillStyle = r === 0 ? 'rgba(48, 142, 152, 0.11)' : r === 1 ? 'rgba(8, 26, 44, 0.15)' : 'rgba(102, 188, 184, 0.07)';
+      ctx.fillRect(sx, sy, 2 + rng() * 4.5, 1.5 + rng() * 3.0);
+    }
+
+    // Rich city blocks: concrete sidewalks, curbs, alleys, loading zones, storefront neon spill,
+    // park lawns w/ lit fountains, tennis courts, bus stops, parked cars & tiny pedestrian crowds!
+    const parkedCols = ['#d8e8ff', '#ff98d4', '#ffd85e', '#48f2ff', '#ff6478', '#c8b4ff', '#8ef9c4'];
+    const crowdCols = ['#ff8ed8', '#8ef9ff', '#ffe29e', '#d6f5ff', '#ff6ab0'];
+    const drawParkedCar = (px: number, py: number, horiz: boolean, col: string, isVan = false) => {
+      const w = horiz ? (isVan ? 7 : 5.5) : 3.4;
+      const h = horiz ? 3.4 : (isVan ? 7 : 5.5);
+      ctx.fillStyle = 'rgba(6, 3, 18, 0.55)';
+      ctx.fillRect(px + 0.8, py + 0.8, w, h);
+      ctx.fillStyle = col;
+      ctx.fillRect(px, py, w, h);
+      ctx.fillStyle = 'rgba(20, 28, 56, 0.65)';
+      if (horiz) ctx.fillRect(px + w * 0.25, py + 0.6, w * 0.48, h - 1.2);
+      else ctx.fillRect(px + 0.6, py + h * 0.25, w - 1.2, h * 0.48);
+    };
+
     for (let y = 240; y < 1800; y += 64) {
       for (let x = 144; x < 720; x += 72) {
         const inCore = x >= 340 && x <= 700 && y >= 510 && y <= 1520;
@@ -888,116 +1072,505 @@ export function createWorldData(renderCanvas = true): WorldMap {
         const inPort = x >= 545 && x <= 715 && y >= 1595 && y <= 1865;
         if (inAirport || inGolf || inPort) continue;
 
+        const hash = ((x * 7 + y * 13) >>> 0) % 9;
         if (inCore) {
-          // Clean slate-violet city sidewalk terrace
-          ctx.fillStyle = (x + y) % 128 === 0 ? '#302563' : '#291f58';
-          roundRectTex(ctx, x + 6, y + 6, 60, 52, 4);
+          // Outer curb rim & bright slate concrete sidewalk apron
+          ctx.fillStyle = '#473c7a';
+          roundRectTex(ctx, x + 5, y + 5, 62, 54, 4);
           ctx.fill();
-          // Subtle inner paved plaza or dark asphalt parking lot with stalls
-          ctx.fillStyle = '#201847';
-          roundRectTex(ctx, x + 9, y + 9, 54, 46, 3);
+          ctx.fillStyle = (x + y) % 128 === 0 ? '#312664' : '#2a2059';
+          roundRectTex(ctx, x + 6.5, y + 6.5, 59, 51, 3.5);
           ctx.fill();
-          const hash = ((x * 7 + y * 13) >>> 0) % 7;
+
+          // Subtle concrete slab joint lines
+          ctx.fillStyle = 'rgba(18, 12, 42, 0.35)';
+          ctx.fillRect(x + 6.5, y + 10.5, 59, 0.5);
+          ctx.fillRect(x + 6.5, y + 52.5, 59, 0.5);
+
+          // Inner block yard/plaza
+          ctx.fillStyle = '#1e1742';
+          roundRectTex(ctx, x + 10, y + 10, 52, 44, 3);
+          ctx.fill();
+
+          // Storefront neon spill bleeding onto perimeter sidewalks
+          for (let s = 0; s < 4; s++) {
+            const spCol = (hash + s) % 3 === 0 ? 'rgba(66, 242, 255, 0.24)' : (hash + s) % 3 === 1 ? 'rgba(255, 78, 184, 0.24)' : 'rgba(255, 198, 124, 0.20)';
+            ctx.fillStyle = spCol;
+            if (s === 0) ctx.fillRect(x + 12 + rng() * 24, y + 6, 12 + rng() * 8, 5);
+            else if (s === 1) ctx.fillRect(x + 12 + rng() * 24, y + 53, 12 + rng() * 8, 5);
+            else if (s === 2) ctx.fillRect(x + 6, y + 14 + rng() * 20, 5, 10 + rng() * 7);
+            else ctx.fillRect(x + 61, y + 14 + rng() * 20, 5, 10 + rng() * 7);
+            // Tiny glowing storefront awning sign strip
+            ctx.fillStyle = (hash + s) % 2 === 0 ? '#5cf5ff' : '#ff5cc2';
+            if (s === 0) ctx.fillRect(x + 16 + (s * 7), y + 9.2, 10, 1.2);
+            else if (s === 1) ctx.fillRect(x + 28, y + 53.6, 10, 1.2);
+          }
+
           if (hash === 0 || hash === 3) {
-            // Landscaped emerald plaza lawn & fountain/pool
-            ctx.fillStyle = '#15505e';
-            roundRectTex(ctx, x + 13, y + 13, 46, 38, 4);
+            // Landscaped emerald park lawn with crossed walkways & lit fountain
+            ctx.fillStyle = '#144c5c';
+            roundRectTex(ctx, x + 12, y + 12, 48, 40, 4);
             ctx.fill();
-            ctx.fillStyle = '#2ccbe8';
-            ctx.fillRect(x + 28, y + 25, 16, 12);
-            ctx.fillStyle = '#c8fbff';
-            ctx.fillRect(x + 31, y + 28, 10, 6);
-          } else if (hash === 1 || hash === 4) {
-            // Subtle asphalt parking stalls & tiny parked cars
-            ctx.fillStyle = '#1d163f';
-            ctx.fillRect(x + 12, y + 14, 48, 36);
-            ctx.fillStyle = 'rgba(196, 224, 255, 0.22)';
-            for (let sx = x + 16; sx < x + 56; sx += 8) {
-              ctx.fillRect(sx, y + 16, 1, 9);
-              ctx.fillRect(sx, y + 39, 1, 9);
-              if (rng() < 0.45) {
-                ctx.fillStyle = rng() < 0.5 ? '#d8e8ff' : '#ff98d4';
-                ctx.fillRect(sx + 2, y + 17, 4, 6);
-                ctx.fillStyle = 'rgba(196, 224, 255, 0.22)';
+            // Textured grass patches
+            ctx.fillStyle = 'rgba(42, 140, 134, 0.26)';
+            ctx.fillRect(x + 14, y + 14, 18, 14);
+            ctx.fillRect(x + 38, y + 32, 18, 16);
+            // Paved park paths
+            ctx.fillStyle = '#483e78';
+            ctx.fillRect(x + 34, y + 12, 4, 40);
+            ctx.fillRect(x + 12, y + 30, 48, 4);
+            // Circular lit fountain w/ cyan water & glowing halo
+            ctx.fillStyle = 'rgba(66, 240, 255, 0.25)';
+            ctx.beginPath();
+            ctx.arc(x + 36, y + 32, 9.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#25b8e0';
+            ctx.beginPath();
+            ctx.arc(x + 36, y + 32, 6.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#d4ffff';
+            ctx.beginPath();
+            ctx.arc(x + 36, y + 32, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+            // Tiny park trees with soft shadows
+            for (const [tx, ty] of [[19, 19], [53, 19], [19, 44], [53, 44]]) {
+              ctx.fillStyle = 'rgba(6, 8, 22, 0.45)';
+              ctx.beginPath();
+              ctx.arc(x + tx + 1, y + ty + 1, 3.8, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#1d7578';
+              ctx.beginPath();
+              ctx.arc(x + tx, y + ty, 3.6, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          } else if (hash === 1 || hash === 4 || hash === 7) {
+            // Detailed asphalt parking lot with painted stalls, drive aisle arrows & parked cars
+            ctx.fillStyle = '#181236';
+            ctx.fillRect(x + 11, y + 12, 50, 40);
+            // Subtle asphalt wear & patches
+            ctx.fillStyle = 'rgba(54, 46, 98, 0.35)';
+            ctx.fillRect(x + 14, y + 26, 44, 12);
+            ctx.fillStyle = 'rgba(204, 228, 255, 0.28)';
+            for (let sx = x + 15; sx < x + 57; sx += 7) {
+              ctx.fillRect(sx, y + 14, 0.8, 9);
+              ctx.fillRect(sx, y + 41, 0.8, 9);
+              if (rng() < 0.62) {
+                drawParkedCar(sx + 1.6, y + 15.5, false, parkedCols[((sx + y) | 0) % parkedCols.length], rng() < 0.16);
+              }
+              if (rng() < 0.56) {
+                drawParkedCar(sx + 1.6, y + 42.5, false, parkedCols[((sx * 3 + y) | 0) % parkedCols.length], rng() < 0.14);
               }
             }
+          } else if (hash === 2) {
+            // Lit tennis courts tucked between towers
+            ctx.fillStyle = '#18445c';
+            ctx.fillRect(x + 12, y + 13, 48, 38);
+            for (const cx of [x + 14, x + 38]) {
+              ctx.fillStyle = '#1f6a7e';
+              ctx.fillRect(cx, y + 15, 20, 34);
+              ctx.strokeStyle = 'rgba(220, 252, 255, 0.68)';
+              ctx.lineWidth = 0.8;
+              ctx.strokeRect(cx + 1.5, y + 16.5, 17, 31);
+              ctx.beginPath();
+              ctx.moveTo(cx + 1.5, y + 32);
+              ctx.lineTo(cx + 18.5, y + 32);
+              ctx.stroke();
+            }
+          } else if (hash === 5) {
+            // Paved commercial service drive, striped loading bay & landscaped planter islands (no flat roof boxes!)
+            ctx.fillStyle = '#181236';
+            ctx.fillRect(x + 11, y + 12, 50, 40);
+            ctx.fillStyle = '#2d255a';
+            roundRectTex(ctx, x + 13, y + 13.5, 46, 12, 2.5);
+            ctx.fill();
+            roundRectTex(ctx, x + 13, y + 38.5, 46, 12, 2.5);
+            // Striped loading bay in the service drive
+            for (let lx = x + 16; lx < x + 35; lx += 4) {
+              ctx.fillStyle = 'rgba(255, 214, 96, 0.50)';
+              ctx.fillRect(lx, y + 29, 2, 6);
+            }
+            ctx.fillStyle = 'rgba(218, 244, 255, 0.30)';
+            ctx.fillRect(x + 13, y + 31.8, 46, 0.6);
+            drawParkedCar(x + 43, y + 30.2, true, '#e8efff', true);
+            // Recessed teal planter beds with subtle corner bollards
+            for (const [px, py] of [[16, 16], [39, 16], [16, 41], [39, 41]]) {
+              ctx.fillStyle = '#145864';
+              roundRectTex(ctx, x + px, y + py, 16, 7, 2);
+              ctx.fill();
+              ctx.fillStyle = 'rgba(56, 162, 152, 0.36)';
+              ctx.fillRect(x + px + 2, y + py + 1.5, 5, 4);
+              ctx.fillStyle = '#1c7c7e';
+              ctx.beginPath();
+              ctx.arc(x + px + 11.5, y + py + 3.5, 2.6, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.fillStyle = '#7ef9ff';
+            ctx.fillRect(x + 14, y + 26.5, 1.2, 1.2);
+            ctx.fillRect(x + 56.5, y + 36.2, 1.2, 1.2);
+          } else {
+            // Courtyard plaza with geometric pavers, seating & tiny light bollards
+            ctx.fillStyle = '#271e52';
+            ctx.fillRect(x + 11, y + 12, 50, 40);
+            ctx.fillStyle = 'rgba(130, 110, 210, 0.16)';
+            for (let py = y + 14; py < y + 50; py += 6) {
+              ctx.fillRect(x + 12, py, 48, 0.8);
+            }
+            ctx.fillStyle = '#334e84';
+            ctx.fillRect(x + 26, y + 24, 20, 16);
+            ctx.fillStyle = '#3ceeff';
+            ctx.fillRect(x + 28, y + 26, 16, 12);
+          }
+
+          // Tiny pedestrian crowds on core sidewalks
+          const pedCount = 6 + (hash % 5);
+          for (let p = 0; p < pedCount; p++) {
+            const onHoriz = p % 2 === 0;
+            const px = onHoriz ? x + 8 + rng() * 56 : p % 4 === 1 ? x + 7.2 : x + 64.2;
+            const py = onHoriz ? (p % 4 === 0 ? y + 7.2 : y + 56.2) : y + 8 + rng() * 48;
+            ctx.fillStyle = crowdCols[(p + hash) % crowdCols.length];
+            ctx.fillRect(px, py, 1.3, 1.3);
+          }
+
+          // Tiny bus stop shelter on major corridor corners
+          if ((x === 432 || x === 576 || x === 648) && hash % 2 === 0) {
+            ctx.fillStyle = '#52f0ff';
+            ctx.fillRect(x + 5.5, y + 14, 2.2, 6);
+            ctx.fillStyle = 'rgba(82, 240, 255, 0.25)';
+            ctx.fillRect(x + 4, y + 12.5, 5, 9);
           }
         } else {
-          // Outer residential blocks: quiet deep-teal lawns, subtle driveways & cozy villa roofs
-          ctx.fillStyle = rng() < 0.5 ? '#164c5a' : '#124050';
+          // Outer plain blocks: pure landscaped coastal parks, winding paths, gardens, ponds & groves (ZERO flat printed houses!)
+          ctx.fillStyle = ((x + y) % 128 === 0) ? '#144c5b' : '#103e4e';
           roundRectTex(ctx, x + 5, y + 5, 62, 54, 5);
           ctx.fill();
-          const houseCount = 2 + ((x * 3 + y) % 2);
-          for (let h = 0; h < houseCount; h++) {
-            const hx = x + 12 + (h % 2) * 26;
-            const hy = y + 12 + Math.floor(h / 2) * 24;
-            // Subtle roof shadow + muted pastel coastal roof
-            ctx.fillStyle = 'rgba(10, 8, 28, 0.38)';
-            ctx.fillRect(hx + 2, hy + 2, 16, 12);
-            ctx.fillStyle = (h + x) % 3 === 0 ? '#5c4b86' : (h + y) % 3 === 1 ? '#4a5a8c' : '#6c497e';
-            ctx.fillRect(hx, hy, 16, 12);
-            ctx.fillStyle = (h + x) % 3 === 0 ? '#8c76b6' : '#7382b8';
-            ctx.fillRect(hx + 1, hy + 1, 14, 4);
-            if (rng() < 0.32) {
-              // Tiny backyard turquoise pool
-              ctx.fillStyle = '#30cce8';
-              ctx.fillRect(hx + 18, hy + 3, 6, 5);
-            }
+          // Soft mowed grass sheen stripes inside each park block
+          ctx.fillStyle = 'rgba(46, 148, 142, 0.14)';
+          for (let ms = 11; ms < 54; ms += 10) {
+            ctx.fillRect(x + 7, y + ms, 58, 4.5);
           }
+          // Crisp sidewalk border around block perimeter
+          ctx.strokeStyle = 'rgba(84, 98, 148, 0.48)';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(x + 5.5, y + 5.5, 61, 53);
+
+          const pStyle = ((x * 5 + y * 11) >>> 0) % 5;
+          if (pStyle === 0 || pStyle === 3) {
+            // Winding botanical garden paths + glowing circular fountain plaza + garden beds
+            ctx.strokeStyle = '#453b74';
+            ctx.lineWidth = 3.2;
+            ctx.beginPath();
+            ctx.moveTo(x + 8, y + 32);
+            ctx.quadraticCurveTo(x + 36, y + 20, x + 64, y + 32);
+            ctx.moveTo(x + 36, y + 8);
+            ctx.quadraticCurveTo(x + 42, y + 32, x + 36, y + 56);
+            ctx.stroke();
+            ctx.fillStyle = 'rgba(72, 238, 255, 0.22)';
+            ctx.beginPath();
+            ctx.arc(x + 36, y + 30, 8.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#24b4dc';
+            ctx.beginPath();
+            ctx.arc(x + 36, y + 30, 5.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#d4ffff';
+            ctx.beginPath();
+            ctx.arc(x + 36, y + 30, 2.0, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (pStyle === 1) {
+            // Tranquil coastal pond / garden basin with stone edge & glowing reflection
+            ctx.fillStyle = 'rgba(74, 128, 144, 0.42)';
+            ctx.beginPath();
+            ctx.ellipse(x + 36, y + 31, 18.5, 11.5, 0.14, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#1b8db8';
+            ctx.beginPath();
+            ctx.ellipse(x + 36, y + 31, 15.8, 9.2, 0.14, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(148, 248, 255, 0.40)';
+            ctx.beginPath();
+            ctx.ellipse(x + 31, y + 28, 7.2, 3.8, 0.14, 0, Math.PI * 2);
+            ctx.fill();
+            // Subtle curved gravel path hugging the shore
+            ctx.strokeStyle = 'rgba(128, 120, 178, 0.44)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(x + 12, y + 48);
+            ctx.quadraticCurveTo(x + 36, y + 46, x + 60, y + 42);
+            ctx.stroke();
+          } else if (pStyle === 2) {
+            // Community outdoor tennis / sports court nestled in lush lawn
+            ctx.fillStyle = '#1c5e74';
+            roundRectTex(ctx, x + 15, y + 15, 42, 34, 2.5);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(220, 252, 255, 0.65)';
+            ctx.lineWidth = 0.9;
+            ctx.strokeRect(x + 18, y + 18, 36, 28);
+            ctx.beginPath();
+            ctx.moveTo(x + 36, y + 18);
+            ctx.lineTo(x + 36, y + 46);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(x + 36, y + 32, 4.2, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            // Open landscaped meadow plaza with diagonal stone promenade & warm garden lamps
+            ctx.strokeStyle = '#3f366c';
+            ctx.lineWidth = 3.0;
+            ctx.beginPath();
+            ctx.moveTo(x + 9, y + 9);
+            ctx.lineTo(x + 63, y + 55);
+            ctx.moveTo(x + 63, y + 9);
+            ctx.lineTo(x + 9, y + 55);
+            ctx.stroke();
+            ctx.fillStyle = '#2d2458';
+            ctx.beginPath();
+            ctx.arc(x + 36, y + 32, 6.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(255, 96, 194, 0.28)';
+            ctx.beginPath();
+            ctx.arc(x + 36, y + 32, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#a8fcff';
+            ctx.fillRect(x + 35, y + 31, 2, 2);
+          }
+
+          // Lush multi-tone park shade trees with soft drop shadows (framing open plain cleanly)
+          const treeSpots = [
+            [13, 14], [58, 15], [14, 49], [57, 48],
+            [24 + (hash % 8), 13], [46 - (hash % 6), 50],
+          ];
+          for (let t = 0; t < treeSpots.length; t++) {
+            const tx = x + treeSpots[t][0] + (rng() - 0.5) * 4;
+            const ty = y + treeSpots[t][1] + (rng() - 0.5) * 4;
+            const tr = 2.6 + rng() * 2.2;
+            ctx.fillStyle = 'rgba(6, 20, 32, 0.55)';
+            ctx.beginPath();
+            ctx.arc(tx + 1.0, ty + 1.2, tr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = t % 2 === 0 ? '#18686d' : '#1f7a7a';
+            ctx.beginPath();
+            ctx.arc(tx, ty, tr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(78, 184, 174, 0.36)';
+            ctx.beginPath();
+            ctx.arc(tx - tr * 0.28, ty - tr * 0.28, tr * 0.45, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          // Subtle pathway bollard light dots on outer sidewalks
+          ctx.fillStyle = hash % 2 === 0 ? 'rgba(92, 244, 255, 0.24)' : 'rgba(255, 114, 202, 0.22)';
+          ctx.beginPath();
+          ctx.arc(x + 8, y + 32, 3.2, 0, Math.PI * 2);
+          ctx.arc(x + 64, y + 32, 3.2, 0, Math.PI * 2);
+          ctx.fill();
         }
       }
     }
 
-    // Clean, realistic dark slate-indigo asphalt street grid (subtle dashed lines on side streets,
-    // crisp glowing lighting reserved for grand boulevards & causeway approaches!)
-    for (let y = 240; y < 1850; y += 64) {
-      const major = y === 560 || y === 920 || y === 1360 || y === 752 || y === 1136;
-      const rw = major ? 13 : 6;
-      ctx.fillStyle = major ? '#362d66' : '#261f4d';
-      ctx.fillRect(0, y - rw * 0.5 - 1, 820, rw + 2);
-      ctx.fillStyle = major ? '#221a45' : '#1b1538';
+    // Detailed dark slate-indigo asphalt street grid with curbs, tone variation, hairline cracks,
+    // manhole covers, lane dividers, turning lanes, double centerlines & lit street lamp glow pools!
+    const drawMainlandEwRoad = (y: number, major: boolean, rw: number) => {
+      // Concrete curbs
+      ctx.fillStyle = major ? '#4b4080' : '#352c64';
+      ctx.fillRect(0, y - rw * 0.5 - 1.5, 820, rw + 3);
+      // Asphalt roadbed
+      ctx.fillStyle = major ? '#1d163c' : '#181233';
       ctx.fillRect(0, y - rw * 0.5, 820, rw);
+      // Subtle wheel-track asphalt sheen / tone shifts
       if (major) {
-        // Soft warm/magenta boulevard curb accents & crisp dashed centerline
-        ctx.fillStyle = y === 920 ? 'rgba(255, 96, 194, 0.52)' : 'rgba(92, 232, 255, 0.48)';
+        ctx.fillStyle = 'rgba(60, 48, 108, 0.34)';
+        ctx.fillRect(0, y - rw * 0.36, 820, 2.2);
+        ctx.fillRect(0, y + rw * 0.36 - 2.2, 820, 2.2);
+      }
+      // Subtle hairline cracks & manhole covers
+      for (let x = 36; x < 790; x += major ? 42 : 58) {
+        if ((x + y) % 3 === 0) {
+          ctx.fillStyle = 'rgba(8, 6, 20, 0.45)';
+          ctx.fillRect(x, y - 1, 1.5, 1.5);
+        } else if (major) {
+          ctx.fillStyle = 'rgba(130, 118, 184, 0.22)';
+          ctx.fillRect(x, y + 1.5, 5, 0.6);
+        }
+      }
+      if (major) {
+        // Curb neon accent strips (wet asphalt reflection sheen)
+        ctx.fillStyle = y === 920 || y === 1360 ? 'rgba(255, 96, 194, 0.62)' : 'rgba(92, 238, 255, 0.60)';
         ctx.fillRect(0, y - rw * 0.5, 820, 1.2);
         ctx.fillRect(0, y + rw * 0.5 - 1.2, 820, 1.2);
-        ctx.fillStyle = 'rgba(218, 246, 255, 0.62)';
-        for (let x = 8; x < 810; x += 18) ctx.fillRect(x, y - 0.8, 8, 1.6);
+        // Rain-slick interior sheen band reflecting city glow
+        ctx.fillStyle = y === 920 || y === 1360 ? 'rgba(255, 88, 192, 0.08)' : 'rgba(84, 240, 255, 0.08)';
+        ctx.fillRect(0, y - rw * 0.25, 820, rw * 0.5);
+        // Double center divider line
+        ctx.fillStyle = 'rgba(255, 118, 206, 0.68)';
+        ctx.fillRect(0, y - 0.9, 820, 0.65);
+        ctx.fillRect(0, y + 0.25, 820, 0.65);
+        // Outer dashed lane dividers
+        ctx.fillStyle = 'rgba(218, 248, 255, 0.54)';
+        for (let x = 8; x < 810; x += 16) {
+          ctx.fillRect(x, y - 3.6, 6, 0.75);
+          ctx.fillRect(x, y + 2.85, 6, 0.75);
+        }
+        // Crisp stop-bars at boulevard intersections
+        ctx.fillStyle = 'rgba(232, 252, 255, 0.42)';
+        for (const ix of [288, 432, 504, 576, 648]) {
+          ctx.fillRect(ix - 9.5, y - rw * 0.45, 1.2, rw * 0.9);
+          ctx.fillRect(ix + 8.3, y - rw * 0.45, 1.2, rw * 0.9);
+        }
+        // Luminous layered street-lamp wet-asphalt glow pools along both sides
+        for (let lx = 24; lx < 800; lx += 36) {
+          const isPink = ((lx / 36 + y) | 0) % 2 === 0;
+          const outerPool = isPink ? 'rgba(255, 78, 186, 0.14)' : 'rgba(64, 240, 255, 0.14)';
+          const innerPool = isPink ? 'rgba(255, 152, 218, 0.20)' : 'rgba(176, 252, 255, 0.20)';
+          ctx.fillStyle = outerPool;
+          ctx.beginPath();
+          ctx.arc(lx, y - rw * 0.5 + 1.5, 6.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(lx + 18, y + rw * 0.5 - 1.5, 6.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = innerPool;
+          ctx.beginPath();
+          ctx.arc(lx, y - rw * 0.5 + 1.5, 3.0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(lx + 18, y + rw * 0.5 - 1.5, 3.0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = isPink ? '#ffd4ee' : '#eaffff';
+          ctx.fillRect(lx - 0.7, y - rw * 0.5 - 1.2, 1.5, 1.5);
+          ctx.fillRect(lx + 17.3, y + rw * 0.5 - 0.3, 1.5, 1.5);
+        }
       } else {
-        ctx.fillStyle = 'rgba(182, 204, 244, 0.22)';
-        for (let x = 12; x < 810; x += 22) ctx.fillRect(x, y - 0.5, 8, 1);
+        ctx.fillStyle = 'rgba(182, 204, 244, 0.28)';
+        for (let x = 10; x < 810; x += 18) ctx.fillRect(x, y - 0.4, 6, 0.8);
+        for (let lx = 48; lx < 790; lx += 72) {
+          ctx.fillStyle = 'rgba(92, 240, 255, 0.11)';
+          ctx.beginPath();
+          ctx.arc(lx, y, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
+    };
+    const traffickedEw = new Set([1008, 1072, 1200, 1264, 1392, 1520]);
+    for (let y = 240; y < 1850; y += 64) {
+      const major = y === 560 || y === 752 || y === 1136 || traffickedEw.has(y);
+      drawMainlandEwRoad(y, major, y === 560 || y === 752 || y === 1136 ? 13 : major ? 11 : 6);
     }
+    // Paint the two Causeway continuation avenues (y=920 & y=1360) so cars stay 100% on asphalt!
+    drawMainlandEwRoad(920, true, 13);
+    drawMainlandEwRoad(1360, true, 13);
     for (let x = 144; x < 760; x += 72) {
-      const blvd = x === 648 || x === 576 || x === 432 || x === 288;
+      const blvd = x === 648 || x === 576 || x === 504 || x === 432 || x === 288;
       const rw = blvd ? 13 : 6;
-      ctx.fillStyle = blvd ? '#362d66' : '#261f4d';
-      ctx.fillRect(x - rw * 0.5 - 1, 180, rw + 2, 1720);
-      ctx.fillStyle = blvd ? '#221a45' : '#1b1538';
+      ctx.fillStyle = blvd ? '#4b4080' : '#352c64';
+      ctx.fillRect(x - rw * 0.5 - 1.5, 180, rw + 3, 1720);
+      ctx.fillStyle = blvd ? '#1d163c' : '#181233';
       ctx.fillRect(x - rw * 0.5, 180, rw, 1720);
       if (blvd) {
-        ctx.fillStyle = x === 648 ? 'rgba(92, 244, 255, 0.58)' : 'rgba(255, 102, 198, 0.46)';
+        ctx.fillStyle = 'rgba(60, 48, 108, 0.36)';
+        ctx.fillRect(x - rw * 0.36, 180, 2.2, 1720);
+        ctx.fillRect(x + rw * 0.36 - 2.2, 180, 2.2, 1720);
+        // Rain-slick interior sheen band reflecting neon skyline
+        ctx.fillStyle = x === 648 ? 'rgba(82, 242, 255, 0.08)' : 'rgba(255, 92, 192, 0.07)';
+        ctx.fillRect(x - rw * 0.25, 180, rw * 0.5, 1720);
+        // Crisp neon curb edge lines
+        ctx.fillStyle = x === 648 ? 'rgba(92, 244, 255, 0.64)' : 'rgba(255, 102, 198, 0.56)';
         ctx.fillRect(x - rw * 0.5, 180, 1.2, 1720);
         ctx.fillRect(x + rw * 0.5 - 1.2, 180, 1.2, 1720);
-        ctx.fillStyle = x === 648 ? 'rgba(178, 250, 255, 0.72)' : 'rgba(255, 198, 232, 0.56)';
-        for (let y = 190; y < 1880; y += 18) ctx.fillRect(x - 0.8, y, 1.6, 8);
+        // Double centerline
+        ctx.fillStyle = 'rgba(255, 196, 108, 0.66)';
+        ctx.fillRect(x - 0.85, 180, 0.6, 1720);
+        ctx.fillRect(x + 0.25, 180, 0.6, 1720);
+        // Dashed lane markings
+        ctx.fillStyle = x === 648 ? 'rgba(196, 252, 255, 0.60)' : 'rgba(255, 206, 236, 0.52)';
+        for (let y = 190; y < 1880; y += 16) {
+          ctx.fillRect(x - 3.6, y, 0.75, 6);
+          ctx.fillRect(x + 2.85, y, 0.75, 6);
+        }
+        // Subtle manhole covers & asphalt wear accents
+        ctx.fillStyle = 'rgba(128, 118, 184, 0.20)';
+        for (let my = 224; my < 1850; my += 52) {
+          ctx.fillRect(x - 1.6, my, 1.6, 2.2);
+        }
+        // Layered two-radius wet-asphalt streetlamp glow pools along both boulevard curbs
+        for (let ly = 210; ly < 1860; ly += 36) {
+          const isCyan = ((ly / 36 + x) | 0) % 2 === 0;
+          ctx.fillStyle = isCyan ? 'rgba(72, 240, 255, 0.14)' : 'rgba(255, 90, 190, 0.14)';
+          ctx.beginPath();
+          ctx.arc(x - rw * 0.5 + 1.5, ly, 6.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(x + rw * 0.5 - 1.5, ly + 18, 6.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = isCyan ? 'rgba(176, 252, 255, 0.22)' : 'rgba(255, 160, 222, 0.22)';
+          ctx.beginPath();
+          ctx.arc(x - rw * 0.5 + 1.5, ly, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(x + rw * 0.5 - 1.5, ly + 18, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = isCyan ? '#eaffff' : '#ffd8f0';
+          ctx.fillRect(x - rw * 0.5 - 1.0, ly - 0.7, 1.4, 1.4);
+          ctx.fillRect(x + rw * 0.5 - 0.4, ly + 17.3, 1.4, 1.4);
+        }
       } else {
-        ctx.fillStyle = 'rgba(182, 204, 244, 0.22)';
-        for (let y = 192; y < 1880; y += 22) ctx.fillRect(x - 0.5, y, 1, 8);
+        ctx.fillStyle = 'rgba(182, 204, 244, 0.28)';
+        for (let y = 192; y < 1880; y += 18) ctx.fillRect(x - 0.4, y, 0.8, 6);
+        for (let ly = 228; ly < 1840; ly += 72) {
+          ctx.fillStyle = 'rgba(92, 240, 255, 0.10)';
+          ctx.beginPath();
+          ctx.arc(x, ly, 4.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 
-    // Subtle painted crosswalk bars at major downtown intersections
+    // Crisp intersection boxes, stop bars, turning-lane chevrons, zebra crosswalks & signal reflections
     for (const iy of [560, 752, 920, 1136, 1360]) {
-      for (const ix of [432, 576, 648]) {
-        ctx.fillStyle = 'rgba(220, 248, 255, 0.52)';
-        for (let k = -4; k <= 4; k += 2.5) {
-          ctx.fillRect(ix + k, iy - 9, 1.4, 3);
-          ctx.fillRect(ix + k, iy + 6, 1.4, 3);
-          ctx.fillRect(ix - 9, iy + k, 3, 1.4);
-          ctx.fillRect(ix + 6, iy + k, 3, 1.4);
+      for (const ix of [288, 432, 576, 648]) {
+        ctx.fillStyle = '#241b4a';
+        ctx.fillRect(ix - 6.5, iy - 6.5, 13, 13);
+        ctx.strokeStyle = 'rgba(255, 224, 148, 0.24)';
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(ix - 6, iy - 6, 12, 12);
+        // Subtle painted X intersection box guide lines
+        ctx.strokeStyle = 'rgba(255, 224, 148, 0.12)';
+        ctx.beginPath();
+        ctx.moveTo(ix - 5.2, iy - 5.2);
+        ctx.lineTo(ix + 5.2, iy + 5.2);
+        ctx.moveTo(ix + 5.2, iy - 5.2);
+        ctx.lineTo(ix - 5.2, iy + 5.2);
+        ctx.stroke();
+        // Crisp zebra crosswalk stripes
+        ctx.fillStyle = 'rgba(232, 250, 255, 0.70)';
+        for (let k = -4.5; k <= 4.5; k += 2.2) {
+          ctx.fillRect(ix + k, iy - 9.8, 1.25, 3);
+          ctx.fillRect(ix + k, iy + 6.8, 1.25, 3);
+          ctx.fillRect(ix - 9.8, iy + k, 3, 1.25);
+          ctx.fillRect(ix + 6.8, iy + k, 3, 1.25);
         }
+        // Double-clear stop bars & turn-lane arrow ticks
+        ctx.fillStyle = 'rgba(255, 245, 255, 0.68)';
+        ctx.fillRect(ix - 11.4, iy + 0.8, 1.2, 5.4);
+        ctx.fillRect(ix + 10.2, iy - 6.2, 1.2, 5.4);
+        ctx.fillRect(ix - 6.2, iy - 11.4, 5.4, 1.2);
+        ctx.fillRect(ix + 0.8, iy + 10.2, 5.4, 1.2);
+        ctx.fillStyle = 'rgba(220, 250, 255, 0.45)';
+        ctx.fillRect(ix - 15.5, iy + 2.8, 2.6, 1.0);
+        ctx.fillRect(ix + 12.9, iy - 3.8, 2.6, 1.0);
+        ctx.fillRect(ix - 3.8, iy - 15.5, 1.0, 2.6);
+        ctx.fillRect(ix + 2.8, iy + 12.9, 1.0, 2.6);
+        // Layered wet-asphalt traffic-signal corner glow pools
+        ctx.fillStyle = 'rgba(255, 72, 152, 0.16)';
+        ctx.beginPath();
+        ctx.arc(ix - 7.8, iy - 7.8, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(68, 246, 255, 0.16)';
+        ctx.beginPath();
+        ctx.arc(ix + 7.8, iy + 7.8, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 128, 192, 0.72)';
+        ctx.fillRect(ix - 8.5, iy - 8.5, 1.8, 1.8);
+        ctx.fillStyle = 'rgba(136, 252, 255, 0.72)';
+        ctx.fillRect(ix + 6.8, iy + 6.8, 1.8, 1.8);
       }
     }
 
@@ -1187,20 +1760,29 @@ export function createWorldData(renderCanvas = true): WorldMap {
     ctx.strokeStyle = 'rgba(84, 232, 214, 0.48)';
     ctx.stroke();
 
-    // Curved waterfront promenade path & soft warm glow dots
+    // Curved waterfront promenade path, joggers, pedestrians, benches & soft neon glow pools
     ctx.beginPath();
     for (let y = 410; y <= 1590; y += 10) {
       const px = texMainlandEastX(y) - 14;
       if (y === 410) ctx.moveTo(px, y);
       else ctx.lineTo(px, y);
     }
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(220, 240, 255, 0.34)';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(220, 240, 255, 0.38)';
     ctx.stroke();
-    for (let y = 420; y < 1580; y += 26) {
+    for (let y = 420; y < 1580; y += 22) {
       const ex = texMainlandEastX(y);
-      ctx.fillStyle = y % 52 === 0 ? '#a8fcff' : '#ff9ad6';
-      ctx.fillRect(ex - 15, y, 2, 2);
+      ctx.fillStyle = y % 44 === 0 ? 'rgba(124, 248, 255, 0.20)' : 'rgba(255, 130, 210, 0.18)';
+      ctx.beginPath();
+      ctx.arc(ex - 15, y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = y % 44 === 0 ? '#a8fcff' : '#ff9ad6';
+      ctx.fillRect(ex - 15.5, y - 0.5, 1.8, 1.8);
+      // Tiny joggers / strollers on the promenade
+      if (y % 3 === 0) {
+        ctx.fillStyle = crowdCols[(y * 5) % crowdCols.length];
+        ctx.fillRect(ex - 13.5 + ((y * 7) % 3) - 1, y + 6, 1.4, 1.4);
+      }
     }
     ctx.restore();
 
@@ -1271,13 +1853,31 @@ export function createWorldData(renderCanvas = true): WorldMap {
       ctx.fillStyle = '#e0ffff';
       ctx.fillRect(isl.cx - 7, isl.cy - 3, 14, 6);
 
-      // Private yacht docks along south edge
+      // Private yacht docks along south edge with moored boats & dock glow
       for (let d = -2; d <= 2; d++) {
         const px = isl.cx + d * 28;
         ctx.fillStyle = '#342264';
         ctx.fillRect(px - 2, isl.cy + isl.ry - 2, 4, 16);
         ctx.fillStyle = d % 2 === 0 ? '#7ef9ff' : '#ff69c4';
         ctx.fillRect(px - 1, isl.cy + isl.ry + 11, 2, 3);
+        if (d === -1 || d === 2) {
+          ctx.fillStyle = 'rgba(110, 246, 255, 0.25)';
+          ctx.fillRect(px + 3, isl.cy + isl.ry + 2, 9, 13);
+          ctx.fillStyle = d === -1 ? '#f2fbff' : '#ffe4f6';
+          ctx.fillRect(px + 4, isl.cy + isl.ry + 3, 6, 10);
+          ctx.fillStyle = d === -1 ? '#4cf2ff' : '#ff58be';
+          ctx.fillRect(px + 5, isl.cy + isl.ry + 5, 4, 3);
+        }
+      }
+      // Winding garden footpaths & tiny warm lawn lamps
+      ctx.fillStyle = '#4c3e78';
+      ctx.fillRect(isl.cx - isl.rx * 0.65, isl.cy - 1.5, isl.rx * 1.3, 3);
+      ctx.fillRect(isl.cx - 1.5, isl.cy - isl.ry * 0.62, 3, isl.ry * 1.24);
+      ctx.fillStyle = 'rgba(255, 224, 150, 0.32)';
+      for (const [lx, ly] of [[-24, -10], [24, -10], [-24, 10], [24, 10]]) {
+        ctx.beginPath();
+        ctx.arc(isl.cx + lx, isl.cy + ly, 4, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.restore();
     }
@@ -1303,6 +1903,15 @@ export function createWorldData(renderCanvas = true): WorldMap {
       ctx.ellipse(key.cx, key.cy, key.rx * 0.72, key.ry * 0.72, 0, 0, Math.PI * 2);
       ctx.fillStyle = '#165466';
       ctx.fill();
+      // Subtle foliage clusters & tiny wooden landing dock with beacon
+      ctx.fillStyle = 'rgba(42, 138, 126, 0.48)';
+      ctx.beginPath();
+      ctx.ellipse(key.cx - key.rx * 0.22, key.cy - key.ry * 0.12, key.rx * 0.28, key.ry * 0.24, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#3f2c64';
+      ctx.fillRect(key.cx - key.rx - 10, key.cy - 2, 14, 4);
+      ctx.fillStyle = '#ff6bc8';
+      ctx.fillRect(key.cx - key.rx - 10, key.cy - 1, 2, 2);
       ctx.beginPath();
       ctx.ellipse(key.cx, key.cy, key.rx, key.ry, 0, 0, Math.PI * 2);
       ctx.lineWidth = 2;
@@ -1404,49 +2013,169 @@ export function createWorldData(renderCanvas = true): WorldMap {
     traceBeach(0);
     ctx.clip();
 
-    // Subtle organic lawn & hotel plaza zones between Palm Ave & Neon Strip
+    // Lush barrier-island blocks: hotel courtyards, tennis/volleyball courts, parked cars & cross-streets
     for (let y = 220; y <= 1540; y += 56) {
       if (Math.abs(y - 560) < 38 || Math.abs(y - 920) < 40 || Math.abs(y - 1360) < 40) continue;
       const wx = texBeachWestX(y);
       const ex = texBeachEastX(y);
       ctx.fillStyle = y % 112 === 0 ? '#1b5d6c' : '#134756';
       ctx.fillRect(wx + 24, y + 6, ex - wx - 118, 44);
-      // Clean connecting cross-street asphalt + crosswalk glow
-      ctx.fillStyle = '#2e245c';
-      ctx.fillRect(wx + 6, y - 4, ex - wx - 92, 10);
-      ctx.fillStyle = '#201944';
-      ctx.fillRect(wx + 6, y - 2.5, ex - wx - 92, 7);
-      ctx.fillStyle = 'rgba(224, 244, 255, 0.44)';
-      for (let sx = wx + 22; sx < ex - 102; sx += 18) {
-        ctx.fillRect(sx, y + 0.5, 7, 1.2);
+      // Sidewalk strips + parked cars & courtyard textures between hotels
+      ctx.fillStyle = '#2d2554';
+      ctx.fillRect(wx + 56, y + 10, 44, 34);
+      for (let ps = 0; ps < 4; ps++) {
+        ctx.fillStyle = 'rgba(210, 240, 255, 0.24)';
+        ctx.fillRect(wx + 60 + ps * 9, y + 13, 0.8, 8);
+        if (rng() < 0.6) drawParkedCar(wx + 62 + ps * 9, y + 14, false, parkedCols[(y + ps) % parkedCols.length]);
       }
+      // Subtle courtyard plaza/tennis court on alternating blocks
+      if ((y / 56) % 3 === 0) {
+        ctx.fillStyle = '#1d6c80';
+        ctx.fillRect(wx + 62, y + 26, 30, 14);
+        ctx.strokeStyle = 'rgba(232, 255, 255, 0.62)';
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(wx + 64, y + 27.5, 26, 11);
+        ctx.beginPath();
+        ctx.moveTo(wx + 77, y + 27.5);
+        ctx.lineTo(wx + 77, y + 38.5);
+        ctx.stroke();
+      }
+      // Clean connecting cross-street asphalt with curb sheen, stop-bars & crosswalk glow
+      ctx.fillStyle = '#3b316c';
+      ctx.fillRect(wx + 6, y - 4.8, ex - wx - 92, 11.6);
+      ctx.fillStyle = '#1d163c';
+      ctx.fillRect(wx + 6, y - 3.0, ex - wx - 92, 8.0);
+      ctx.fillStyle = 'rgba(84, 240, 255, 0.08)';
+      ctx.fillRect(wx + 6, y - 1.4, ex - wx - 92, 3.8);
+      ctx.fillStyle = 'rgba(228, 248, 255, 0.56)';
+      for (let sx = wx + 22; sx < ex - 102; sx += 16) {
+        ctx.fillRect(sx, y + 0.5, 6, 1.0);
+      }
+      // Corner curb zebra tick at Oceanfront Drive & West Bayside intersection
+      ctx.fillStyle = 'rgba(232, 252, 255, 0.58)';
+      for (let k = -2.5; k <= 2.5; k += 1.6) {
+        ctx.fillRect(ex - 114.5, y + k, 2.2, 0.9);
+        ctx.fillRect(wx + 57.5, y + k, 2.2, 0.9);
+      }
+      // Storefront neon spill along coastal cross-street corners
+      ctx.fillStyle = y % 112 === 0 ? 'rgba(255, 86, 190, 0.24)' : 'rgba(72, 244, 255, 0.24)';
+      ctx.beginPath();
+      ctx.arc(ex - 102, y, 8.2, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Smooth curved coastal park dune ribbon (ZERO stair-stepping!)
     strokeEastOffset(78, 28, '#165a64');
     strokeEastOffset(76, 14, '#1e6e72');
+    // Beach boardwalk path along the dune line + tiny joggers
+    strokeEastOffset(71, 6.5, '#523468', undefined, 160, 1920);
+    strokeEastOffset(71, 4.2, '#734a86', [2, 3], 160, 1920);
 
-    // Smooth curved sunset beach sand ribbons (soft rose-peach inland → cream-pink → wet swash → bright surf!)
+    // Smooth curved sunset beach sand ribbons (soft rose-peach inland -> cream-pink -> wet swash -> bright surf!)
     strokeEastOffset(56, 34, '#cc76ba');
     strokeEastOffset(40, 32, '#eba4d4');
     strokeEastOffset(26, 26, '#ffd8ec');
     strokeEastOffset(14, 18, '#f5fcff');
     strokeEastOffset(5, 11, '#7cf7ff');
+    // Subtle wind-swept sand ripple texture so beach never reads as flat color
+    for (let y = 175; y <= 1920; y += 7) {
+      const ex = texBeachEastX(y);
+      ctx.fillStyle = y % 14 === 0 ? 'rgba(182, 92, 164, 0.16)' : 'rgba(255, 248, 255, 0.22)';
+      ctx.fillRect(ex - 58 + ((y * 13) % 28), y, 10 + (y % 7), 1);
+    }
 
-    // Smooth curved Neon Strip (oceanfront boulevard) & Palm Ave (bayside boulevard)
-    strokeEastOffset(102, 22, '#342a62', undefined, 180, 1920);
-    strokeEastOffset(102, 18, '#211942', undefined, 180, 1920);
-    strokeEastOffset(110, 1.5, 'rgba(255, 108, 198, 0.62)', undefined, 180, 1920);
-    strokeEastOffset(94, 1.5, 'rgba(92, 244, 255, 0.58)', undefined, 180, 1920);
-    strokeEastOffset(102, 1.6, 'rgba(255, 178, 226, 0.72)', [8, 10], 180, 1920);
+    // Smooth curved coastal boulevards:
+    // Oceanfront Drive painted strictly UNDER actual traffic lanes (-124, asphalt -133..-115!)
+    // ending cleanly at y=1508 in a neon-lit South Beach roundabout north of the runway!
+    strokeEastOffset(124, 22, '#3a2f6e', undefined, 196, 1510);
+    strokeEastOffset(124, 18, '#1d163c', undefined, 196, 1510);
+    strokeEastOffset(124, 8.5, 'rgba(72, 232, 255, 0.08)', undefined, 196, 1510);
+    strokeEastOffset(128.0, 2.2, 'rgba(54, 42, 98, 0.34)', undefined, 196, 1510);
+    strokeEastOffset(120.0, 2.2, 'rgba(54, 42, 98, 0.34)', undefined, 196, 1510);
+    strokeEastOffset(132.5, 1.5, 'rgba(255, 96, 194, 0.78)', undefined, 196, 1510);
+    strokeEastOffset(115.5, 1.5, 'rgba(82, 244, 255, 0.76)', undefined, 196, 1510);
+    strokeEastOffset(124, 1.4, 'rgba(255, 152, 222, 0.76)', [8, 10], 204, 1498);
 
-    strokeWestOffset(48, 20, '#342a62', undefined, 180, 1900);
-    strokeWestOffset(48, 16, '#211942', undefined, 180, 1900);
-    strokeWestOffset(40, 1.5, 'rgba(92, 244, 255, 0.62)', undefined, 180, 1900);
-    strokeWestOffset(56, 1.5, 'rgba(92, 244, 255, 0.52)', undefined, 180, 1900);
-    strokeWestOffset(48, 1.6, 'rgba(176, 250, 255, 0.72)', [8, 10], 180, 1900);
+    // Subtle hotel portico/service sidewalk strip right along the hotel line (non-traffic)
+    strokeEastOffset(96, 10, '#2c2254', undefined, 200, 1510);
+    strokeEastOffset(96, 1.2, 'rgba(92, 244, 255, 0.34)', undefined, 200, 1510);
 
-    // Resort swimming pool terraces tucked cleanly right beside every Art Deco hotel!
+    // South Beach Roundabout Plaza terminating Oceanfront Drive north of the starting runway!
+    const rbY = 1508;
+    const rbX = texBeachEastX(rbY) - 124;
+    ctx.fillStyle = '#3a2f6e';
+    ctx.beginPath();
+    ctx.arc(rbX, rbY, 17.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1d163c';
+    ctx.beginPath();
+    ctx.arc(rbX, rbY, 14.8, 0, Math.PI * 2);
+    ctx.fill();
+    // Circular lane guide ring inside roundabout
+    ctx.save();
+    ctx.strokeStyle = 'rgba(220, 248, 255, 0.45)';
+    ctx.lineWidth = 0.9;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(rbX, rbY, 10.6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(88, 244, 255, 0.76)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.arc(rbX, rbY, 14.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#16606a';
+    ctx.beginPath();
+    ctx.arc(rbX, rbY, 6.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 114, 198, 0.72)';
+    ctx.lineWidth = 1.0;
+    ctx.stroke();
+    ctx.fillStyle = '#3ef2ff';
+    ctx.beginPath();
+    ctx.arc(rbX, rbY, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ff6bc8';
+    ctx.beginPath();
+    ctx.arc(rbX, rbY, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Curved West Bayside Boulevard (+48, asphalt +40..+56) matching west lane offsets (+44/+52)
+    strokeWestOffset(48, 20, '#3a2f6e', undefined, 180, 1900);
+    strokeWestOffset(48, 16, '#1d163c', undefined, 180, 1900);
+    strokeWestOffset(48, 7.5, 'rgba(255, 92, 192, 0.07)', undefined, 180, 1900);
+    strokeWestOffset(44.0, 2.0, 'rgba(54, 42, 98, 0.34)', undefined, 180, 1900);
+    strokeWestOffset(52.0, 2.0, 'rgba(54, 42, 98, 0.34)', undefined, 180, 1900);
+    strokeWestOffset(40, 1.6, 'rgba(92, 244, 255, 0.74)', undefined, 180, 1900);
+    strokeWestOffset(56, 1.6, 'rgba(255, 96, 194, 0.64)', undefined, 180, 1900);
+    strokeWestOffset(48, 1.6, 'rgba(176, 250, 255, 0.80)', [8, 10], 180, 1900);
+
+    // Boulevard street lamp glow pools & sidewalk crowds along oceanfront & bayside strips
+    for (let y = 210; y <= 1860; y += 32) {
+      const ex = texBeachEastX(y);
+      const wx = texBeachWestX(y);
+      if (y <= 1510) {
+        ctx.fillStyle = y % 64 === 0 ? 'rgba(255, 92, 192, 0.22)' : 'rgba(82, 244, 255, 0.20)';
+        ctx.beginPath();
+        ctx.arc(ex - 114, y, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = y % 64 === 0 ? 'rgba(82, 244, 255, 0.18)' : 'rgba(255, 92, 192, 0.16)';
+      ctx.beginPath();
+      ctx.arc(wx + 56, y, 4.8, 0, Math.PI * 2);
+      ctx.fill();
+      // Joggers on boardwalk & walkers on hotel sidewalk
+      if (y < 1560) {
+        for (let k = 0; k < 2; k++) {
+          ctx.fillStyle = crowdCols[(y + k * 3) % crowdCols.length];
+          ctx.fillRect(ex - 72 + ((y * 3 + k * 7) % 4) - 1, y + k * 9, 1.4, 1.4);
+          ctx.fillRect(ex - 112 + (k * 2), y + 4 + k * 11, 1.3, 1.3);
+        }
+      }
+    }
+
+    // Resort swimming pool terraces tucked cleanly right beside every beach hotel!
     for (const h of hotelsWithBalconies) {
       const htx = h.x * WORLD_TO_DESIGN;
       const hty = h.y * WORLD_TO_DESIGN;
@@ -1457,21 +2186,44 @@ export function createWorldData(renderCanvas = true): WorldMap {
       ctx.fillRect(deckX + 2.5, hty - 7.5, 11, 15);
       ctx.fillStyle = '#d4ffff';
       ctx.fillRect(deckX + 4.5, hty - 5.5, 7, 11);
+      // Tiny lounge chairs around pool deck
+      ctx.fillStyle = '#ff6bc8';
+      ctx.fillRect(deckX + 0.8, hty - 8, 1.5, 3);
+      ctx.fillRect(deckX + 0.8, hty - 3, 1.5, 3);
+      ctx.fillRect(deckX + 0.8, hty + 2, 1.5, 3);
     }
 
-    // Crisp pastel pink & cyan beach umbrella clusters with subtle angled drop shadows
-    for (let y = 320; y <= 1520; y += 34) {
+    // Beach volleyball courts, towels, umbrellas w/ shadows & tiny beachgoers along the sand!
+    for (let y = 260; y <= 1560; y += 28) {
       if (Math.abs(y - 560) < 36 || Math.abs(y - 920) < 36 || Math.abs(y - 1360) < 36) continue;
       const ex = texBeachEastX(y);
+      if (y % 140 === 0) {
+        // Sand volleyball court
+        const vx = ex - 56;
+        ctx.fillStyle = 'rgba(202, 128, 182, 0.42)';
+        ctx.fillRect(vx, y - 9, 14, 22);
+        ctx.strokeStyle = 'rgba(255, 252, 255, 0.72)';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(vx, y - 9, 14, 22);
+        ctx.fillStyle = '#48f2ff';
+        ctx.fillRect(vx - 1, y + 1.5, 16, 1.2);
+      }
       for (let k = 0; k < 2; k++) {
-        const ux = ex - 22 - k * 14 - ((y * 3 + k * 7) % 6);
+        const ux = ex - 20 - k * 14 - ((y * 3 + k * 7) % 6);
         const uy = y + k * 8;
+        // Colorful beach towel beside umbrella
+        ctx.fillStyle = (y + k) % 3 === 0 ? '#5cf5ff' : (y + k) % 3 === 1 ? '#ff96d8' : '#ffe07a';
+        ctx.fillRect(ux + 5, uy + 1, 4.5, 2.5);
+        // Angled drop shadow & umbrella canopy
         ctx.fillStyle = 'rgba(28, 10, 48, 0.34)';
         ctx.fillRect(ux + 1.5, uy + 1.8, 5, 4);
         ctx.fillStyle = (y + k) % 2 === 0 ? '#ff52b8' : '#3eeeff';
         ctx.fillRect(ux, uy, 5, 5);
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(ux + 1.5, uy + 1.5, 2, 2);
+        // Tiny beachgoers on sand
+        ctx.fillStyle = crowdCols[(y + k) % crowdCols.length];
+        ctx.fillRect(ux + 6.5, uy + 2, 1.2, 1.2);
       }
     }
     ctx.restore();
@@ -1486,18 +2238,50 @@ export function createWorldData(renderCanvas = true): WorldMap {
     ctx.strokeStyle = '#e8ffff';
     ctx.stroke();
 
-    // Iconic South Cape Pier jutting cleanly out into the outer ocean
+    // Iconic South Cape Pier jutting cleanly out into the outer ocean (planks, lanterns, pavilion, strollers & moored boat)
     const pierY = 1910;
     const pierStartX = texBeachEastX(pierY) - 6;
     ctx.fillStyle = 'rgba(64, 240, 255, 0.28)';
-    ctx.fillRect(pierStartX, pierY - 12, 92, 24);
-    ctx.fillStyle = '#2d1a58';
-    ctx.fillRect(pierStartX, pierY - 5, 86, 10);
+    ctx.fillRect(pierStartX, pierY - 14, 102, 28);
+    ctx.fillStyle = '#33205f';
+    ctx.fillRect(pierStartX, pierY - 5.5, 92, 11);
+    // Individual wooden boardwalk planks
+    for (let px = pierStartX + 2; px < pierStartX + 90; px += 3.5) {
+      ctx.fillStyle = ((px | 0) % 2 === 0) ? '#4b3175' : '#3d2666';
+      ctx.fillRect(px, pierY - 4.5, 2.5, 9);
+    }
     ctx.fillStyle = '#6cf7ff';
-    ctx.fillRect(pierStartX, pierY - 5, 86, 2);
-    ctx.fillRect(pierStartX, pierY + 3, 86, 2);
+    ctx.fillRect(pierStartX, pierY - 5.5, 92, 1.8);
+    ctx.fillRect(pierStartX, pierY + 3.7, 92, 1.8);
+    // Pier railing lantern glow pools & tiny evening strollers
+    for (let px = pierStartX + 12; px < pierStartX + 82; px += 14) {
+      ctx.fillStyle = 'rgba(255, 210, 128, 0.28)';
+      ctx.beginPath();
+      ctx.arc(px, pierY - 5, 5.5, 0, Math.PI * 2);
+      ctx.arc(px, pierY + 5, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffe59c';
+      ctx.fillRect(px - 0.8, pierY - 6, 1.6, 1.6);
+      ctx.fillRect(px - 0.8, pierY + 4.4, 1.6, 1.6);
+      ctx.fillStyle = crowdCols[(px | 0) % crowdCols.length];
+      ctx.fillRect(px + 4, pierY - 1.5 + (((px | 0) % 3) - 1), 1.4, 1.4);
+    }
+    // End observation pavilion with glowing neon pink roof trim
+    ctx.fillStyle = '#221444';
+    ctx.fillRect(pierStartX + 84, pierY - 11, 16, 22);
     ctx.fillStyle = '#ff52b8';
-    ctx.fillRect(pierStartX + 82, pierY - 6, 6, 12);
+    ctx.fillRect(pierStartX + 85, pierY - 10, 14, 20);
+    ctx.fillStyle = '#40266c';
+    ctx.fillRect(pierStartX + 87, pierY - 8, 10, 16);
+    ctx.fillStyle = '#7cf7ff';
+    ctx.fillRect(pierStartX + 90, pierY - 2, 4, 4);
+    // Small yacht moored at the pier T-head
+    ctx.fillStyle = 'rgba(92, 244, 255, 0.26)';
+    ctx.fillRect(pierStartX + 70, pierY + 12, 20, 10);
+    ctx.fillStyle = '#f2fcff';
+    ctx.fillRect(pierStartX + 72, pierY + 14, 16, 6);
+    ctx.fillStyle = '#48f2ff';
+    ctx.fillRect(pierStartX + 75, pierY + 15.5, 7, 3);
 
     // Smooth continuous cresting surf wave ribbons (white foam + electric aqua + cobalt + magenta edge)
     const drawSurfCurve = (offset: number, amp: number, freq: number, phase: number, color: string, width: number) => {
@@ -1518,15 +2302,49 @@ export function createWorldData(renderCanvas = true): WorldMap {
     drawSurfCurve(38, 5.8, 0.022, 2.5, 'rgba(32, 180, 255, 0.42)', 5.5);
     drawSurfCurve(58, 6.8, 0.018, 3.4, 'rgba(255, 76, 182, 0.24)', 4.5);
 
-    // Bridge water glow reflections underneath causeways
+    // Layered bridge water shadows, neon reflections & concrete shoreline approach abutments
     for (const tb of texBridges) {
-      ctx.fillStyle = tb.id === 0 ? 'rgba(68,244,255,0.18)' : 'rgba(255,74,186,0.18)';
-      ctx.fillRect(tb.tx1, tb.ty - tb.tw / 2 - 22, tb.tx2 - tb.tx1, tb.tw + 44);
+      const bw = tb.tx2 - tb.tx1;
+      const isCyan = tb.id !== 1;
+      const glowOuter = isCyan ? 'rgba(64, 242, 255, 0.14)' : 'rgba(255, 76, 186, 0.14)';
+      const glowInner = isCyan ? 'rgba(104, 248, 255, 0.24)' : 'rgba(255, 118, 204, 0.24)';
+      // Wide diffused water neon reflection pool
+      ctx.fillStyle = glowOuter;
+      ctx.fillRect(tb.tx1, tb.ty - tb.tw * 0.5 - 30, bw, tb.tw + 60);
+      ctx.fillStyle = glowInner;
+      ctx.fillRect(tb.tx1, tb.ty - tb.tw * 0.5 - 12, bw, tb.tw + 24);
+      // Dark bridge shadow on bay water
+      ctx.fillStyle = 'rgba(12, 6, 36, 0.72)';
+      ctx.fillRect(tb.tx1, tb.ty - tb.tw * 0.5 + 3, bw, tb.tw + 4);
+      // Submerged causeway reflection deck & edge shimmer ribbons
       ctx.fillStyle = '#180a38';
-      ctx.fillRect(tb.tx1, tb.ty - tb.tw / 2, tb.tx2 - tb.tx1, tb.tw);
+      ctx.fillRect(tb.tx1, tb.ty - tb.tw * 0.5, bw, tb.tw);
       ctx.fillStyle = tb.trim;
-      ctx.fillRect(tb.tx1, tb.ty - tb.tw / 2, tb.tx2 - tb.tx1, 2);
-      ctx.fillRect(tb.tx1, tb.ty + tb.tw / 2 - 2, tb.tx2 - tb.tx1, 2);
+      ctx.fillRect(tb.tx1, tb.ty - tb.tw * 0.5, bw, 1.8);
+      ctx.fillRect(tb.tx1, tb.ty + tb.tw * 0.5 - 1.8, bw, 1.8);
+      // Shoreline concrete abutment aprons & zebra transition strips connecting roads seamlessly to causeways
+      for (const ax of [tb.tx1 - 16, tb.tx2 - 2]) {
+        ctx.fillStyle = '#362a68';
+        ctx.fillRect(ax, tb.ty - tb.tw * 0.5 - 3, 18, tb.tw + 6);
+        ctx.fillStyle = '#1d163c';
+        ctx.fillRect(ax, tb.ty - tb.tw * 0.5 + 1.5, 18, tb.tw - 3);
+        ctx.fillStyle = tb.trim;
+        ctx.fillRect(ax, tb.ty - tb.tw * 0.5 - 2, 18, 1.4);
+        ctx.fillRect(ax, tb.ty + tb.tw * 0.5 + 0.6, 18, 1.4);
+        // Painted approach lane divider & expansion-joint line
+        ctx.fillStyle = 'rgba(228, 250, 255, 0.55)';
+        ctx.fillRect(ax + 8, tb.ty - tb.tw * 0.5 + 2, 1.0, tb.tw - 4);
+        ctx.fillStyle = 'rgba(255, 152, 222, 0.68)';
+        ctx.fillRect(ax + 2, tb.ty - 0.7, 14, 1.4);
+      }
+      // Subtle bay ripple highlights under each bridge pylon pier footprint
+      for (const px of tb.px) {
+        ctx.fillStyle = 'rgba(196, 252, 255, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(px, tb.ty - tb.tw * 0.45, 7.5, 4.0, 0, 0, Math.PI * 2);
+        ctx.ellipse(px, tb.ty + tb.tw * 0.45, 7.5, 4.0, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Crisp grounded plaza pads & directional contact shadows under every building
@@ -1541,49 +2359,166 @@ export function createWorldData(renderCanvas = true): WorldMap {
       ctx.fillRect(Math.round(tx - tw / 2 - 1), Math.round(ty - td / 2 - 1), Math.round(tw + 5), Math.round(td + 5));
     }
 
-    // Lit Beach Runway with crisp threshold piano keys, painted 36 & approach chevrons
-    ctx.fillStyle = '#180936';
-    ctx.fillRect(texRunway.cx - 34, texRunway.yEnd - 22, 68, texRunway.yStart - texRunway.yEnd + 44);
-    ctx.fillStyle = '#241248';
-    ctx.fillRect(texRunway.cx - texRunway.width / 2, texRunway.yEnd, texRunway.width, texRunway.yStart - texRunway.yEnd);
-    ctx.fillStyle = '#1b0c39';
-    ctx.fillRect(texRunway.cx - 10, texRunway.yEnd + 24, 20, texRunway.yStart - texRunway.yEnd - 48);
-    ctx.fillStyle = '#6cf7ff';
-    ctx.fillRect(texRunway.cx - texRunway.width / 2, texRunway.yEnd, 2, texRunway.yStart - texRunway.yEnd);
-    ctx.fillRect(texRunway.cx + texRunway.width / 2 - 2, texRunway.yEnd, 2, texRunway.yStart - texRunway.yEnd);
-    for (let y = texRunway.yEnd + 8; y < texRunway.yStart - 8; y += 20) {
-      ctx.fillStyle = y > texRunway.yStart - 50 ? '#ff69c4' : '#d4ffff';
-      ctx.fillRect(texRunway.cx - texRunway.width / 2 - 2, y, 4, 4);
-      ctx.fillRect(texRunway.cx + texRunway.width / 2 - 2, y, 4, 4);
+    // Lush, handcrafted South Cape Seaplane Strip & Runway 36 Starting Vista!
+    const rcx = texRunway.cx;
+    const ry0 = texRunway.yEnd;
+    const ry1 = texRunway.yStart;
+    const rW = texRunway.width;
+
+    // 1. Alternating manicured mowed coastal turf bands framing the entire runway park
+    ctx.save();
+    ctx.fillStyle = '#124e58';
+    roundRectTex(ctx, rcx - 48, ry0 - 44, 96, ry1 - ry0 + 80, 14);
+    ctx.fill();
+    ctx.save();
+    roundRectTex(ctx, rcx - 48, ry0 - 44, 96, ry1 - ry0 + 80, 14);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(46, 152, 158, 0.16)';
+    for (let sy = ry0 - 48; sy < ry1 + 42; sy += 16) {
+      ctx.fillRect(rcx - 52, sy, 104, 8);
     }
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(84, 240, 255, 0.24)';
+    ctx.lineWidth = 1.2;
+    roundRectTex(ctx, rcx - 48, ry0 - 44, 96, ry1 - ry0 + 80, 14);
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Concrete Taxiway Connector & Seaplane Apron nestled strictly between West Blvd & Runway 36
+    const apronX = rcx - 49; // 1290..1315 (flush to runway west edge 1315, clear of West Blvd asphalt!)
+    const apronY = 1720;
+    ctx.fillStyle = '#2d2356';
+    ctx.fillRect(rcx - 34, 1750, 14, 12); // North taxiway spur connecting runway to apron
+    ctx.fillRect(rcx - 34, 1802, 14, 12); // South departure taxiway spur
+    ctx.fillRect(apronX - 20, 1791, 21, 9); // Feeder drive connecting apron cleanly to West Blvd
+    ctx.fillStyle = '#241a4a';
+    roundRectTex(ctx, apronX, apronY, 25, 96, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(92, 244, 255, 0.56)';
+    ctx.lineWidth = 1;
+    roundRectTex(ctx, apronX, apronY, 25, 96, 5);
+    ctx.stroke();
+    // Painted parking T-guides & subtle apron lights
+    for (const py of [1740, 1766, 1792]) {
+      ctx.fillStyle = 'rgba(255, 114, 198, 0.58)';
+      ctx.fillRect(apronX + 5, py, 14, 1);
+      ctx.fillRect(apronX + 11.5, py - 7, 1, 14);
+    }
+    // Two parked pastel pixel-art seaplanes resting neatly on the lit terminal apron!
+    const drawParkedPlane = (px: number, py: number, bodyCol: string, wingCol: string) => {
+      ctx.fillStyle = 'rgba(6, 2, 18, 0.5)';
+      ctx.fillRect(px - 6, py + 1.5, 13, 3.2);
+      ctx.fillRect(px - 1.5, py - 4, 4, 12);
+      ctx.fillStyle = wingCol;
+      ctx.fillRect(px - 6, py - 1, 12, 3);
+      ctx.fillStyle = bodyCol;
+      ctx.fillRect(px - 1.5, py - 5, 3, 11);
+      ctx.fillRect(px - 3, py + 4, 6, 1.8);
+      ctx.fillStyle = '#5cf5ff';
+      ctx.fillRect(px - 1, py - 2.5, 2, 2);
+    };
+    drawParkedPlane(apronX + 12, 1740, '#fff2fa', '#ff64c4');
+    drawParkedPlane(apronX + 12, 1792, '#e8ffff', '#48f2ff');
+
+    // Sleek Art-Deco Seaplane Terminal Pavilion beside apron (clear of West Blvd asphalt & feeder drive!)
+    ctx.fillStyle = '#1b113d';
+    ctx.fillRect(apronX - 8, 1762, 9, 22);
+    ctx.fillStyle = '#ff4fb8';
+    ctx.fillRect(apronX - 7, 1763, 7, 20);
+    ctx.fillStyle = '#332262';
+    ctx.fillRect(apronX - 6, 1764.5, 5, 17);
+    ctx.fillStyle = '#6cf7ff';
+    ctx.fillRect(apronX - 5, 1771, 3, 4);
+
+    // 3. Coastal Neon Helipad perched neatly east of the runway threshold (clear of dunes & runway!)
+    const hpX = rcx + 42;
+    const hpY = 1796;
+    ctx.fillStyle = '#1e1542';
+    ctx.beginPath();
+    ctx.arc(hpX, hpY, 11.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ff4fb8';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(hpX, hpY, 9.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#5cf5ff';
+    ctx.fillRect(hpX - 3.5, hpY - 4.5, 1.6, 9);
+    ctx.fillRect(hpX + 1.9, hpY - 4.5, 1.6, 9);
+    ctx.fillRect(hpX - 3.5, hpY - 0.8, 7, 1.6);
+
+    // Eastside landscaped promenade walkway & glowing bollards along runway edge
+    ctx.fillStyle = '#3c2e6b';
+    ctx.fillRect(rcx + 29, ry0 + 24, 5, ry1 - ry0 - 60);
+    for (let by = ry0 + 36; by < ry1 - 44; by += 28) {
+      ctx.fillStyle = by % 56 === 0 ? 'rgba(255, 86, 190, 0.28)' : 'rgba(72, 244, 255, 0.28)';
+      ctx.beginPath();
+      ctx.arc(rcx + 31.5, by, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = by % 56 === 0 ? '#ff9ee0' : '#d8ffff';
+      ctx.fillRect(rcx + 30.8, by - 0.7, 1.4, 1.4);
+    }
+
+    // 4. Main Lit Beach Runway with crisp concrete blast pads, glowing edge halos, 36 & lead-in chevrons
+    ctx.fillStyle = '#150830';
+    ctx.fillRect(rcx - 32, ry0 - 24, 64, ry1 - ry0 + 48);
+    ctx.fillStyle = '#25144c';
+    ctx.fillRect(rcx - rW / 2, ry0, rW, ry1 - ry0);
+    // Subtle dark rubber tire-mark touchdown strip down centerline
+    ctx.fillStyle = '#1a0c36';
+    ctx.fillRect(rcx - 10, ry0 + 26, 20, ry1 - ry0 - 52);
+    // Crisp glowing cyan/pink outer runway rails
+    ctx.fillStyle = '#5cf5ff';
+    ctx.fillRect(rcx - rW / 2, ry0, 2, ry1 - ry0);
+    ctx.fillRect(rcx + rW / 2 - 2, ry0, 2, ry1 - ry0);
+    // Runway edge lights with soft glowing neon night pools!
+    for (let y = ry0 + 8; y < ry1 - 8; y += 20) {
+      const isThresh = y > ry1 - 54;
+      ctx.fillStyle = isThresh ? 'rgba(255, 82, 184, 0.30)' : 'rgba(92, 244, 255, 0.24)';
+      ctx.beginPath();
+      ctx.arc(rcx - rW / 2, y + 2, 5.5, 0, Math.PI * 2);
+      ctx.arc(rcx + rW / 2, y + 2, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isThresh ? '#ff69c4' : '#d8ffff';
+      ctx.fillRect(rcx - rW / 2 - 2, y, 4, 4);
+      ctx.fillRect(rcx + rW / 2 - 2, y, 4, 4);
+    }
+    // Piano-key threshold markings
     for (let i = -3; i <= 3; i++) {
       ctx.fillStyle = '#ff4fb8';
-      ctx.fillRect(texRunway.cx + i * 6 - 1, texRunway.yStart - 22, 3, 14);
-      ctx.fillStyle = '#7cf7ff';
-      ctx.fillRect(texRunway.cx + i * 6 - 1, texRunway.yEnd + 8, 3, 14);
+      ctx.fillRect(rcx + i * 6 - 1, ry1 - 22, 3, 14);
+      ctx.fillStyle = '#6cf7ff';
+      ctx.fillRect(rcx + i * 6 - 1, ry0 + 8, 3, 14);
     }
-    for (let y = texRunway.yEnd + 36; y < texRunway.yStart - 52; y += 24) {
-      ctx.fillStyle = '#ff85cf';
-      ctx.fillRect(texRunway.cx - 2, y, 4, 14);
+    // Luminous centerline dashes
+    for (let y = ry0 + 36; y < ry1 - 52; y += 24) {
+      ctx.fillStyle = '#ff72cb';
+      ctx.fillRect(rcx - 2, y, 4, 14);
     }
+    // Painted runway designation "36"
     ctx.fillStyle = '#b5fcff';
-    ctx.fillRect(texRunway.cx - 11, texRunway.yStart - 46, 8, 2);
-    ctx.fillRect(texRunway.cx - 5, texRunway.yStart - 46, 2, 16);
-    ctx.fillRect(texRunway.cx - 9, texRunway.yStart - 39, 6, 2);
-    ctx.fillRect(texRunway.cx - 11, texRunway.yStart - 32, 8, 2);
-    ctx.fillRect(texRunway.cx + 3, texRunway.yStart - 46, 8, 2);
-    ctx.fillRect(texRunway.cx + 3, texRunway.yStart - 46, 2, 16);
-    ctx.fillRect(texRunway.cx + 3, texRunway.yStart - 39, 8, 2);
-    ctx.fillRect(texRunway.cx + 9, texRunway.yStart - 39, 2, 9);
-    ctx.fillRect(texRunway.cx + 3, texRunway.yStart - 32, 8, 2);
+    ctx.fillRect(rcx - 11, ry1 - 46, 8, 2);
+    ctx.fillRect(rcx - 5, ry1 - 46, 2, 16);
+    ctx.fillRect(rcx - 9, ry1 - 39, 6, 2);
+    ctx.fillRect(rcx - 11, ry1 - 32, 8, 2);
+    ctx.fillRect(rcx + 3, ry1 - 46, 8, 2);
+    ctx.fillRect(rcx + 3, ry1 - 46, 2, 16);
+    ctx.fillRect(rcx + 3, ry1 - 39, 8, 2);
+    ctx.fillRect(rcx + 9, ry1 - 39, 2, 9);
+    ctx.fillRect(rcx + 3, ry1 - 32, 8, 2);
+    // Departure lead-in rabbit chevrons guiding straight out toward Ring #1!
     for (let c = 0; c < 4; c++) {
-      const cy = texRunway.yEnd - 18 - c * 18;
+      const cy = ry0 - 18 - c * 18;
+      ctx.fillStyle = c % 2 === 0 ? 'rgba(92, 244, 255, 0.28)' : 'rgba(255, 86, 190, 0.28)';
+      ctx.beginPath();
+      ctx.arc(rcx, cy + 2, 12, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = c % 2 === 0 ? '#7cf7ff' : '#ff5ebc';
-      ctx.fillRect(texRunway.cx - 10, cy + 4, 6, 3);
-      ctx.fillRect(texRunway.cx - 5, cy + 1, 4, 3);
-      ctx.fillRect(texRunway.cx - 2, cy - 2, 4, 3);
-      ctx.fillRect(texRunway.cx + 1, cy + 1, 4, 3);
-      ctx.fillRect(texRunway.cx + 4, cy + 4, 6, 3);
+      ctx.fillRect(rcx - 10, cy + 4, 6, 3);
+      ctx.fillRect(rcx - 5, cy + 1, 4, 3);
+      ctx.fillRect(rcx - 2, cy - 2, 4, 3);
+      ctx.fillRect(rcx + 1, cy + 1, 4, 3);
+      ctx.fillRect(rcx + 4, cy + 4, 6, 3);
     }
 
     ctx.restore();

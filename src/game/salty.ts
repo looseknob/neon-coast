@@ -60,7 +60,7 @@ const SALTY_LINES: Record<SaltyEvent, string[]> = {
   ],
   miss: [
     'WRONG WAY, CAPTAIN.',
-    'FOLLOW THE CYAN ARROW.',
+    'FOLLOW THE CYAN DOTS.',
     'TOURIST TURN. GO BACK.',
     'MISSED IT. TURN AROUND.',
   ],

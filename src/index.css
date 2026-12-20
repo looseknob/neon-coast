@@ -33,5 +33,9 @@
   image-rendering: -moz-crisp-edges;
   image-rendering: crisp-edges;
   image-rendering: pixelated;
-  cursor: crosshair;
+  cursor: default;
+}
+
+.nc-canvas.nc-playing {
+  cursor: none;
 }

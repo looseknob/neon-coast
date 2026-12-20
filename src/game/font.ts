@@ -186,16 +186,16 @@ export function drawPixelTextOutlined(
   stampGlyphs(ctx, upper, ox, oy, s, step);
 }
 
-// Signature 1980s neon pixel-art arcade title with vertical row-by-row cyan-to-pink sheen,
-// chunky 3D neon extrusion drop shadow, and crisp black pixel outline!
+// Default 1980s neon Miami title palette (half hot neon pink -> smooth luminous pink/aqua sheen -> half electric neon cyan).
+// Used when a caller passes a custom discrete rowPalette; default renders as a silky vertical gradient clipped to crisp pixels.
 const TITLE_ROWS_CYAN_PINK = [
-  '#e8ffff', // row 0: bright specular white-cyan crest
-  '#9efbff', // row 1: luminous washed cyan
-  '#4af0ff', // row 2: electric coastal cyan
-  '#26c6f0', // row 3: mid horizon sheen break
-  '#ff9ad6', // row 4: pastel pink reflection
-  '#ff52b8', // row 5: iconic neon pink
-  '#e02496', // row 6: deep magenta base
+  '#ff3ea8',
+  '#ff5cb8',
+  '#ff8cd0',
+  '#c6fbff',
+  '#6df6ff',
+  '#38efff',
+  '#00d4f2',
 ];
 
 export function drawPixelTitle(
@@ -206,8 +206,8 @@ export function drawPixelTitle(
   scale = 5,
   align: TextAlign = 'center',
   letterSpacing = 1,
-  extrudeColor: string = '#c81c8a',
-  rowPalette: string[] = TITLE_ROWS_CYAN_PINK,
+  extrudeColor?: string,
+  rowPalette?: string[],
 ): void {
   if (!text) return;
   const upper = text.toUpperCase();
@@ -217,6 +217,7 @@ export function drawPixelTitle(
   const totalW = upper.length * 5 * s + Math.max(0, upper.length - 1) * gap;
   const ox = startXFor(totalW, x, align);
   const oy = Math.round(y);
+  const textH = 7 * s;
   const ext = Math.max(2, Math.round(s * 0.65));
 
   // Crisp dark drop shadow behind 3D extrusion
@@ -225,8 +226,17 @@ export function drawPixelTitle(
   stampGlyphs(ctx, upper, ox + ext + 1, oy + ext, s, step);
   stampGlyphs(ctx, upper, ox + ext, oy + ext + 1, s, step);
 
-  // Chunky neon pink 3D pixel extrusion
-  ctx.fillStyle = extrudeColor;
+  // Cohesive 3D pixel extrusion fading smoothly from deep neon pink (top) to deep neon cyan (bottom)
+  if (extrudeColor) {
+    ctx.fillStyle = extrudeColor;
+  } else {
+    const extGrad = ctx.createLinearGradient(0, oy, 0, oy + textH + ext);
+    extGrad.addColorStop(0.0, '#960e5c');
+    extGrad.addColorStop(0.46, '#7a0d4e');
+    extGrad.addColorStop(0.58, '#0c5c74');
+    extGrad.addColorStop(1.0, '#06445c');
+    ctx.fillStyle = extGrad;
+  }
   stampGlyphs(ctx, upper, ox + ext, oy + ext, s, step);
   if (ext >= 3) {
     stampGlyphs(ctx, upper, ox + Math.floor(ext * 0.5), oy + Math.floor(ext * 0.5), s, step);
@@ -240,35 +250,87 @@ export function drawPixelTitle(
   stampGlyphs(ctx, upper, ox, oy - o, s, step);
   stampGlyphs(ctx, upper, ox, oy + o, s, step);
 
-  // Subtle horizontal neon glow behind face
+  // Subtle matching vertical neon edge glow (pink above, cyan below)
   ctx.save();
   ctx.globalAlpha = 0.22;
   ctx.fillStyle = '#ff4fb8';
-  stampGlyphs(ctx, upper, ox, oy + 1, s, step);
-  ctx.fillStyle = '#5ef4ff';
   stampGlyphs(ctx, upper, ox, oy - 1, s, step);
+  ctx.fillStyle = '#3cf2ff';
+  stampGlyphs(ctx, upper, ox, oy + 1, s, step);
   ctx.restore();
 
-  // Row-by-row crisp pixel gradient face (gives every letter that unmistakable 80s arcade shine!)
-  for (let r = 0; r < 7; r++) {
-    ctx.fillStyle = rowPalette[r] ?? PAL.TEXT_CYAN;
-    for (let i = 0; i < upper.length; i++) {
-      const g = glyphOf(upper[i]);
-      const row = g[r];
-      const gx = ox + i * step;
-      let c = 0;
-      while (c < 5) {
-        if (row[c] === '#') {
-          let end = c + 1;
-          while (end < 5 && row[end] === '#') end++;
-          ctx.fillRect(gx + c * s, oy + r * s, (end - c) * s, s);
-          c = end;
-        } else {
-          c++;
+  if (rowPalette) {
+    // Explicit discrete row palette path for custom callers
+    for (let r = 0; r < 7; r++) {
+      ctx.fillStyle = rowPalette[r] ?? TITLE_ROWS_CYAN_PINK[r] ?? PAL.TEXT_CYAN;
+      for (let i = 0; i < upper.length; i++) {
+        const g = glyphOf(upper[i]);
+        const row = g[r];
+        const gx = ox + i * step;
+        let c = 0;
+        while (c < 5) {
+          if (row[c] === '#') {
+            let end = c + 1;
+            while (end < 5 && row[end] === '#') end++;
+            ctx.fillRect(gx + c * s, oy + r * s, (end - c) * s, s);
+            c = end;
+          } else {
+            c++;
+          }
         }
       }
     }
+    return;
   }
+
+  // Smooth continuous vertical neon pink -> soft pastel sheen -> electric neon cyan gradient
+  // clipped razor-sharply to the exact crisp pixel-art glyph shapes (NO hard cut, NO violet mud!)
+  const faceGrad = ctx.createLinearGradient(0, oy, 0, oy + textH);
+  faceGrad.addColorStop(0.0, '#ff3aa6');
+  faceGrad.addColorStop(0.28, '#ff5ab8');
+  faceGrad.addColorStop(0.46, '#ffb6df');
+  faceGrad.addColorStop(0.54, '#c4fbff');
+  faceGrad.addColorStop(0.72, '#42f2ff');
+  faceGrad.addColorStop(1.0, '#00d2f0');
+  ctx.fillStyle = faceGrad;
+  stampGlyphs(ctx, upper, ox, oy, s, step);
+
+  // Delicate 1px top pink & bottom cyan edge glint for crisp arcade legibility
+  ctx.save();
+  ctx.globalAlpha = 0.45;
+  ctx.fillStyle = '#ffd4ee';
+  for (let i = 0; i < upper.length; i++) {
+    const row = glyphOf(upper[i])[0];
+    const gx = ox + i * step;
+    let c = 0;
+    while (c < 5) {
+      if (row[c] === '#') {
+        let end = c + 1;
+        while (end < 5 && row[end] === '#') end++;
+        ctx.fillRect(gx + c * s, oy, (end - c) * s, 1);
+        c = end;
+      } else {
+        c++;
+      }
+    }
+  }
+  ctx.fillStyle = '#e0ffff';
+  for (let i = 0; i < upper.length; i++) {
+    const row = glyphOf(upper[i])[6];
+    const gx = ox + i * step;
+    let c = 0;
+    while (c < 5) {
+      if (row[c] === '#') {
+        let end = c + 1;
+        while (end < 5 && row[end] === '#') end++;
+        ctx.fillRect(gx + c * s, oy + textH - 1, (end - c) * s, 1);
+        c = end;
+      } else {
+        c++;
+      }
+    }
+  }
+  ctx.restore();
 }
 
 export function wrapPixelText(text: string, maxChars: number): string[] {
