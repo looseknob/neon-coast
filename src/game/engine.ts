@@ -677,9 +677,17 @@ export class NeonCoastEngine {
       steerY = clamp(Math.sign(dzY) * Math.pow(Math.abs(dzY), 1.3), -1, 1);
     }
 
-    // W / S throttle control
-    if (this.keys.has('KeyW')) p.throttle = Math.min(1, p.throttle + dt * 0.68);
-    if (this.keys.has('KeyS')) p.throttle = Math.max(0.12, p.throttle - dt * 0.68);
+    // W / S throttle control: releasing W or S smoothly eases throttle back to middle (0.5).
+    const midThrottle = 0.5;
+    if (this.keys.has('KeyW')) {
+      p.throttle = Math.min(1, p.throttle + dt * 0.68);
+    } else if (this.keys.has('KeyS')) {
+      p.throttle = Math.max(0.12, p.throttle - dt * 0.68);
+    } else if (p.throttle > midThrottle) {
+      p.throttle = Math.max(midThrottle, p.throttle - dt * 0.65);
+    } else if (p.throttle < midThrottle) {
+      p.throttle = Math.min(midThrottle, p.throttle + dt * 0.65);
+    }
 
     const targetSpeed = FLIGHT.MIN_SPEED + p.throttle * (FLIGHT.MAX_SPEED - FLIGHT.MIN_SPEED);
     p.speed += (targetSpeed - p.speed) * Math.min(1, dt * 3.6);

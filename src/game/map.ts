@@ -223,9 +223,9 @@ export function createWorldData(renderCanvas = true): WorldMap {
     id: nextId++,
     x: 562 * S,
     y: 865 * S,
-    w: 220,
-    d: 220,
-    h: 360,
+    w: 230,
+    d: 230,
+    h: 495,
     kind: 'spire',
     wallColor: '#4c2685',
     sideColor: '#1d1247',
@@ -235,9 +235,9 @@ export function createWorldData(renderCanvas = true): WorldMap {
     windowAltColor: '#ff8fd3',
     hasBeacon: false,
     hasSpire: true,
-    spireHeight: 96,
+    spireHeight: 118,
     stepTier: true,
-    rows: 26,
+    rows: 34,
     cols: 6,
   };
   buildings.push(spireBuilding);
@@ -345,9 +345,9 @@ export function createWorldData(renderCanvas = true): WorldMap {
 
   for (const [tx, ty, w0, d0, h0, kind, themeIdx] of downtownSpecs) {
     const th = towerThemes[themeIdx % towerThemes.length];
-    const w = Math.round(w0 * 3.1);
-    const d = Math.round(d0 * 3.1);
-    const h = Math.round(h0 * 1.56);
+    const w = Math.round(w0 * 3.15);
+    const d = Math.round(d0 * 3.15);
+    const h = Math.round(h0 * 2.24);
     const isStepped = kind === 'stepped' || kind === 'twin';
     buildings.push({
       id: nextId++,
@@ -387,7 +387,7 @@ export function createWorldData(renderCanvas = true): WorldMap {
     const ex = texBeachEastX(ty);
     const wx = texBeachWestX(ty);
     const pal = hotelPalettes[hotelIdx % hotelPalettes.length];
-    const hHeight = Math.round((38 + Math.floor(rng() * 38)) * 1.56);
+    const hHeight = Math.round((48 + Math.floor(rng() * 44)) * 1.92);
     const hotelW = Math.round((56 + Math.floor(rng() * 14)) * 3.0);
     const hotelD = Math.round((62 + Math.floor(rng() * 14)) * 3.0);
     const hx = (ex - 96) * S;
@@ -421,7 +421,7 @@ export function createWorldData(renderCanvas = true): WorldMap {
 
     if (hotelIdx % 2 === 1) {
       const pal2 = hotelPalettes[(hotelIdx + 2) % hotelPalettes.length];
-      const h2 = Math.round((44 + Math.floor(rng() * 46)) * 1.52);
+      const h2 = Math.round((62 + Math.floor(rng() * 58)) * 2.02);
       const cx = (wx + 28) * S;
       const cy = (ty + 6) * S;
       if (canPlace(cx, cy, 148, 158, 28)) {

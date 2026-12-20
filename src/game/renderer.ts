@@ -1,4 +1,4 @@
-import { BUF_H, BUF_W, FLIGHT, PAL, TEX_SIZE, WORLD_TO_DESIGN, WORLD_TO_TEX, packABGR } from './constants';
+import { BUF_H, BUF_W, FLIGHT, PAL, TEX_SIZE, WORLD_TO_TEX, packABGR } from './constants';
 import {
   drawPixelText,
   drawPixelTextOutlined,
@@ -105,7 +105,7 @@ function parseHexRGB(hex: string): [number, number, number] {
 }
 
 const hazeColorCache = new Map<string, string>();
-function blendFog(hex: string, fog: number, fogR = 216, fogG = 68, fogB = 162): string {
+function blendFog(hex: string, fog: number, fogR = 112, fogG = 28, fogB = 114): string {
   if (fog <= 0.03) return hex;
   const q = Math.round(Math.min(0.88, fog) * 14);
   if (q <= 0) return hex;
@@ -158,9 +158,9 @@ export class NeonRenderer {
   private readonly gulls: DistantGull[] = [];
   private readonly skyStops: Array<{ t: number; r: number; g: number; b: number }> = [];
   private readonly sinLut = new Float32Array(512);
-  private readonly hazeR = 240;
-  private readonly hazeG = 46;
-  private readonly hazeB = 148;
+  private readonly hazeR = 92;
+  private readonly hazeG = 22;
+  private readonly hazeB = 104;
   private readonly farOceanABGR: number;
   private readonly horizonBandABGR: number;
 
@@ -196,8 +196,8 @@ export class NeonRenderer {
     this.frameImg = this.frameCtx.createImageData(BUF_W, BUF_H);
     this.frameU32 = new Uint32Array(this.frameImg.data.buffer);
 
-    this.farOceanABGR = packABGR('#241262');
-    this.horizonBandABGR = packABGR('#ea1e8e');
+    this.farOceanABGR = packABGR('#180a48');
+    this.horizonBandABGR = packABGR('#5c1668');
 
     for (let i = 0; i < 512; i++) {
       this.sinLut[i] = Math.sin((i / 512) * Math.PI * 2);
@@ -288,11 +288,11 @@ export class NeonRenderer {
       roll = Math.sin(t * 1.1) * 0.012;
     } else if (game.mode === 'CLEAR') {
       const t = game.time * 0.18;
-      this.camX = world.spireBuilding.x + Math.cos(t) * 1680;
-      this.camY = world.spireBuilding.y + Math.sin(t) * 1680;
-      this.camZ = 760 + Math.sin(t * 1.4) * 32;
+      this.camX = world.spireBuilding.x + Math.cos(t) * 1840;
+      this.camY = world.spireBuilding.y + Math.sin(t) * 1840;
+      this.camZ = 840 + Math.sin(t * 1.4) * 32;
       heading = Math.atan2(world.spireBuilding.x - this.camX, -(world.spireBuilding.y - this.camY));
-      pitch = -0.16;
+      pitch = -0.17;
       roll = 0.022;
     } else {
       this.camX = plane.x;
@@ -319,9 +319,9 @@ export class NeonRenderer {
     // 3. Ethereal pink/cyan neon city glow aura behind the downtown skyline
     this.renderSkylineAura(world, game.time);
 
-    // 4. Shimmering horizon haze ribbon, sunset water reflection river, skyline bay reflections & sparkles
+    // 4. Shimmering horizon haze ribbon, sunset water reflection river, skyline & ring water reflections & sparkles
     this.renderHorizonAndSunGlint(heading, game.time, sxOff);
-    this.renderSkylineBayReflections(world, game.time);
+    this.renderSkylineBayReflections(world, game);
     this.renderWaterSparkles(world, heading, game.time);
 
     // 5. Distance-sorted 3D buildings, suspension causeways, palms, yachts, cars, landmarks, balloons & rings
@@ -436,10 +436,10 @@ export class NeonRenderer {
     const stops = this.skyStops;
     const skySpan = Math.max(120, 210);
 
-    const fogStart = 3200;
-    const fogSpan = 9800;
+    const fogStart = 4200;
+    const fogSpan = 13800;
     const maxDist = fogStart + fogSpan;
-    const bilerpLimit = 11600;
+    const bilerpLimit = 12800;
     const tSlow = time * 14;
     const tMed = time * 30;
     const tFoam = time * 26;
@@ -530,10 +530,21 @@ export class NeonRenderer {
               isWater = true;
             }
 
-            if (isWater) {
+            // Smoothly dissolve all 4 square map edges into seamless open ocean & horizon mist
+            const eDist = Math.min(tfx, tSize - 1 - tfx, tfy, tSize - 1 - tfy);
+            const edgeMargin = 340;
+            let edgeSeaMix = 0;
+            if (eDist <= 0) {
+              edgeSeaMix = 1;
+            } else if (eDist < edgeMargin) {
+              const et = 1 - eDist / edgeMargin;
+              edgeSeaMix = et * et * (3 - 2 * et);
+            }
+
+            if (isWater || edgeSeaMix > 0) {
               // Preserve crisp turquoise shallows & breathing white-cyan shoreline surf foam
               const cyanExcess = g - r * 0.62;
-              const shoreProtect = cyanExcess > 30 ? Math.min(1, (cyanExcess - 30) / 108) : 0;
+              const shoreProtect = isWater && cyanExcess > 30 ? Math.min(1, (cyanExcess - 30) / 108) * (1 - edgeSeaMix) : 0;
               const deepAmt = 1 - shoreProtect;
 
               // Smooth 3-wave coastal swell synthesis (zero noisy pixel confetti!)
@@ -543,17 +554,16 @@ export class NeonRenderer {
               const swell = w1 * 0.42 + w2 * 0.24 + w3 * 0.34;
               const ribbonWave = sinLut[((wy * 0.19 + wx * 0.026 + tMed * 0.85 + w1 * 24) | 0) & 511];
 
-              // Smooth open-ocean transition with zero hard seam line
+              // Unified smooth open-ocean transition across ALL 4 sides (zero hard square edge!)
               const dfx = tfx * 0.5;
-              let outerOcean = 0;
-              if (tx >= tSize || tx < 0 || ty < 0 || ty >= tSize) {
-                outerOcean = 1;
-              } else if (dfx > 1060) {
-                const ot = Math.min(1, (dfx - 1060) / 480);
-                outerOcean = ot * ot * (3 - 2 * ot);
+              let eastOuter = 0;
+              if (dfx > 1060) {
+                const ot = Math.min(1, (dfx - 1060) / 520);
+                eastOuter = ot * ot * (3 - 2 * ot);
               }
+              const outerOcean = Math.max(eastOuter, edgeSeaMix * 0.88);
 
-              const distNorm = Math.min(1, dist / 6200);
+              const distNorm = Math.min(1, dist / 7600);
               const distCurve = distNorm * (2 - distNorm);
               const sxNorm = sx * (1 / BUF_W);
               const sunDistX = Math.abs(sxNorm - sunXNorm);
@@ -561,19 +571,19 @@ export class NeonRenderer {
               const sunCore = sunVis > 0.01 ? Math.max(0, 1 - sunDistX * 4.2) * sunVis : 0;
 
               if (deepAmt > 0.01) {
-                // Base silky water gradient: royal indigo-violet bay -> deep velvet plum -> sunset magenta ocean
-                let wr = 24 + outerOcean * 44 + distCurve * 58;
-                let wg = 13 + outerOcean * 6 + distCurve * 12;
-                let wb = 82 + outerOcean * 28 + distCurve * 42;
+                // Base silky water gradient: deep royal indigo -> plum-violet horizon dusk
+                let wr = 18 + outerOcean * 26 + distCurve * 44;
+                let wg = 9 + outerOcean * 5 + distCurve * 11;
+                let wb = 72 + outerOcean * 18 + distCurve * 36;
 
-                // Blend open eastern ocean smoothly into luminous hot-magenta sunset bath
-                const eastGlow = outerOcean * Math.max(0, 0.24 + distCurve * 0.52 + (sxNorm - 0.16) * 0.34);
+                // Subtle eastern sunset sheen smoothly fading out into horizon dusk (no neon void!)
+                const eastGlow = outerOcean * Math.max(0, 0.14 + distCurve * 0.30 + (sxNorm - 0.16) * 0.22);
                 if (eastGlow > 0.01) {
-                  const em = Math.min(0.84, eastGlow);
+                  const em = Math.min(0.62, eastGlow);
                   const ei = 1 - em;
-                  wr = wr * ei + 228 * em;
-                  wg = wg * ei + 34 * em;
-                  wb = wb * ei + 146 * em;
+                  wr = wr * ei + 168 * em;
+                  wg = wg * ei + 28 * em;
+                  wb = wb * ei + 128 * em;
                 }
 
                 // Dynamic horizon sunset reflection column aligned with the sun bearing
@@ -585,36 +595,38 @@ export class NeonRenderer {
                   wb = wb * sci + 168 * sc;
                 }
 
-                // Deep silky wave troughs give liquid depth and velvet sheen
-                if (swell < -0.10) {
-                  const tAmt = Math.min(0.58, (-swell - 0.10) * (0.58 + outerOcean * 0.22));
+                // Deep silky wave troughs give liquid depth and velvet indigo shadow away from shore
+                if (swell < -0.08) {
+                  const tAmt = Math.min(0.62, (-swell - 0.08) * (0.64 + outerOcean * 0.20));
                   const ti = 1 - tAmt;
-                  wr = wr * ti + 16 * tAmt;
-                  wg = wg * ti + 10 * tAmt;
-                  wb = wb * ti + 62 * tAmt;
+                  wr = wr * ti + 11 * tAmt;
+                  wg = wg * ti + 7 * tAmt;
+                  wb = wb * ti + 54 * tAmt;
                 }
 
-                // Sleek perspective-compressed horizontal crest shimmer ribbons
-                const crest = Math.max(0, (ribbonWave - 0.28) * 1.4) * Math.max(0, 0.38 + swell * 0.62);
+                // Sleek perspective-compressed horizontal crest shimmer ribbons & dual magenta/cyan glints
+                const crest = Math.max(0, (ribbonWave - 0.24) * 1.48) * Math.max(0, 0.42 + swell * 0.58);
                 if (crest > 0.04) {
-                  const fade = 1 - distCurve * 0.28;
-                  const cMix = Math.min(0.76, crest * (0.24 + outerOcean * 0.42 + sunCol * 0.38) * fade);
+                  const fade = 1 - distCurve * 0.26;
+                  const cMix = Math.min(0.80, crest * (0.28 + outerOcean * 0.42 + sunCol * 0.36) * fade);
                   const ci = 1 - cMix;
-                  if (sunCore > 0.28 && ribbonWave > 0.56) {
-                    // Warm peach-white sparkle right along the sun's center reflection track
+                  if (sunCore > 0.26 && ribbonWave > 0.54) {
                     wr = wr * ci + 255 * cMix;
-                    wg = wg * ci + 216 * cMix;
-                    wb = wb * ci + 236 * cMix;
-                  } else if (outerOcean > 0.25 || sunCol > 0.22) {
-                    // Glowing orchid-pink wave crest
+                    wg = wg * ci + 220 * cMix;
+                    wb = wb * ci + 238 * cMix;
+                  } else if (w2 > 0.28 && outerOcean < 0.65) {
+                    // Crisp electric-cyan crest glint contrasting the deep indigo bay
+                    wr = wr * ci + 82 * cMix;
+                    wg = wg * ci + 238 * cMix;
+                    wb = wb * ci + 255 * cMix;
+                  } else if (outerOcean > 0.22 || sunCol > 0.20) {
                     wr = wr * ci + 255 * cMix;
-                    wg = wg * ci + 92 * cMix;
-                    wb = wb * ci + 194 * cMix;
+                    wg = wg * ci + 86 * cMix;
+                    wb = wb * ci + 196 * cMix;
                   } else {
-                    // Calm royal-cyan/violet bay ripple
-                    wr = wr * ci + 110 * cMix;
-                    wg = wg * ci + 146 * cMix;
-                    wb = wb * ci + 245 * cMix;
+                    wr = wr * ci + 112 * cMix;
+                    wg = wg * ci + 150 * cMix;
+                    wb = wb * ci + 248 * cMix;
                   }
                 }
 
@@ -624,18 +636,27 @@ export class NeonRenderer {
                 const gShaded = wg * (1 - texKeep) + g * texKeep;
                 const bShaded = wb * (1 - texKeep) + b * texKeep;
 
-                r = r * shoreProtect + rShaded * deepAmt;
-                g = g * shoreProtect + gShaded * deepAmt;
-                b = b * shoreProtect + bShaded * deepAmt;
+                if (isWater) {
+                  r = r * shoreProtect + rShaded * deepAmt;
+                  g = g * shoreProtect + gShaded * deepAmt;
+                  b = b * shoreProtect + bShaded * deepAmt;
+                } else {
+                  // Smoothly dissolve extreme map-border land into infinite ocean
+                  r = r * (1 - edgeSeaMix) + rShaded * edgeSeaMix;
+                  g = g * (1 - edgeSeaMix) + gShaded * edgeSeaMix;
+                  b = b * (1 - edgeSeaMix) + bShaded * edgeSeaMix;
+                }
               }
 
-              // Breathing electric-cyan & crisp white surf foam hugging the beachline
-              if (shoreProtect > 0.12) {
-                const surfPulse = sinLut[((wx * 0.045 + wy * 0.045 - tFoam) | 0) & 511];
-                const foamBoost = surfPulse * 24 * shoreProtect;
-                r += foamBoost * 0.72 + (shoreProtect > 0.72 ? 22 : 0);
-                g += foamBoost * 1.05 + (shoreProtect > 0.72 ? 26 : 0);
-                b += foamBoost * 1.08 + (shoreProtect > 0.72 ? 28 : 0);
+              // Breathing animated foam lines hugging the beach edge
+              if (isWater && shoreProtect > 0.10) {
+                const surfPulse = sinLut[((wx * 0.052 + wy * 0.052 - tFoam) | 0) & 511];
+                const surfRidge = sinLut[((wx * 0.095 - wy * 0.032 - tFoam * 1.45) | 0) & 511];
+                const foamBand = surfRidge > 0.62 && shoreProtect > 0.22 && shoreProtect < 0.78 ? 38 : 0;
+                const foamBoost = surfPulse * 24 * shoreProtect + foamBand;
+                r += foamBoost * 0.74 + (shoreProtect > 0.72 ? 26 : 0);
+                g += foamBoost * 1.06 + (shoreProtect > 0.72 ? 28 : 0);
+                b += foamBoost * 1.10 + (shoreProtect > 0.72 ? 30 : 0);
               }
             }
 
@@ -776,23 +797,25 @@ export class NeonRenderer {
       ctx.fill();
       ctx.restore();
 
-      // Thin sleek neon-pink horizon cloud bands matching the coastal twilight mood
-      const bandH = Math.max(2, Math.round(h * 0.18));
-      ctx.fillStyle = 'rgba(255, 86, 182, 0.34)';
-      ctx.fillRect(Math.round(cx - w * 0.55), cy + 1, Math.round(w * 1.1), bandH);
-      ctx.fillStyle = 'rgba(255, 198, 228, 0.36)';
-      ctx.fillRect(Math.round(cx - w * 0.38), cy + bandH, Math.round(w * 0.76), 1);
+      // Thin sleek neon-pink & warm peach horizon cloud bands matching the coastal twilight mood
+      const bandH = Math.max(2, Math.round(h * 0.20));
+      ctx.fillStyle = 'rgba(255, 78, 178, 0.36)';
+      ctx.fillRect(Math.round(cx - w * 0.58), cy + 1, Math.round(w * 1.16), bandH);
+      ctx.fillStyle = 'rgba(255, 198, 192, 0.42)';
+      ctx.fillRect(Math.round(cx - w * 0.42), cy + bandH, Math.round(w * 0.84), 1);
 
-      // Deep velvet indigo-violet cloud body silhouette with thin pixel-stepped ribbons
+      // Deep velvet indigo-violet cloud body silhouette with warm backlit top edge
       for (let p = 0; p < cl.puffs; p++) {
         const pt = p / Math.max(1, cl.puffs - 1);
         const px = Math.round(cx + (pt - 0.5) * w * 0.72);
         const py = Math.round(cy + Math.sin(pt * Math.PI * 1.7 + cl.seed) * h * 0.08 - 1);
-        const rx = Math.round(w * (0.14 + Math.sin(pt * Math.PI) * 0.08));
-        const ry = Math.max(2, Math.round(h * 0.17));
-        ctx.fillStyle = 'rgba(54, 15, 96, 0.62)';
+        const rx = Math.round(w * (0.14 + Math.sin(pt * Math.PI) * 0.09));
+        const ry = Math.max(2, Math.round(h * 0.18));
+        ctx.fillStyle = 'rgba(54, 15, 96, 0.68)';
         ctx.fillRect(px - rx, py - ry + 1, rx * 2, ry);
         ctx.fillRect(px - Math.round(rx * 0.66), py - ry - 1, Math.round(rx * 1.32), 2);
+        ctx.fillStyle = 'rgba(255, 146, 206, 0.22)';
+        ctx.fillRect(px - Math.round(rx * 0.62), py + 1, Math.round(rx * 1.24), 1);
       }
     }
 
@@ -818,20 +841,31 @@ export class NeonRenderer {
 
   private renderSkylineAura(world: WorldMap, time: number): void {
     const p = this.project(world.spireBuilding.x, world.spireBuilding.y, 180);
-    if (!p.ok || p.x < -220 || p.x > BUF_W + 220) return;
+    if (!p.ok || p.x < -260 || p.x > BUF_W + 260) return;
     const ctx = this.ctx;
     const pulse = 1 + Math.sin(time * 1.4) * 0.06;
-    const r = Math.max(75, Math.min(220, p.scale * 1950 * pulse));
+    const r = Math.max(88, Math.min(250, p.scale * 2250 * pulse));
 
     ctx.save();
+    // Primary hot-magenta city light dome rising behind downtown towers
     const aura = ctx.createRadialGradient(p.x, Math.min(this.horizonY + 6, p.y + 18), r * 0.06, p.x, this.horizonY, r);
-    aura.addColorStop(0.0, 'rgba(255, 86, 188, 0.34)');
-    aura.addColorStop(0.38, 'rgba(92, 238, 255, 0.16)');
-    aura.addColorStop(0.7, 'rgba(164, 42, 168, 0.08)');
+    aura.addColorStop(0.0, 'rgba(255, 86, 188, 0.38)');
+    aura.addColorStop(0.32, 'rgba(220, 48, 178, 0.22)');
+    aura.addColorStop(0.62, 'rgba(72, 232, 255, 0.12)');
     aura.addColorStop(1.0, 'rgba(120, 22, 128, 0)');
     ctx.fillStyle = aura;
     ctx.beginPath();
     ctx.arc(p.x, this.horizonY, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle secondary electric-cyan rim glow offsetting the skyline core
+    const cyanR = r * 0.62;
+    const cAura = ctx.createRadialGradient(p.x + r * 0.22, this.horizonY - 8, 4, p.x + r * 0.22, this.horizonY, cyanR);
+    cAura.addColorStop(0.0, 'rgba(84, 244, 255, 0.18)');
+    cAura.addColorStop(1.0, 'rgba(84, 244, 255, 0)');
+    ctx.fillStyle = cAura;
+    ctx.beginPath();
+    ctx.arc(p.x + r * 0.22, this.horizonY, cyanR, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -878,35 +912,43 @@ export class NeonRenderer {
     ctx.restore();
   }
 
-  // Shimmering vertical neon skyline & bridge reflections strictly masked onto Starlight Bay water
-  private renderSkylineBayReflections(world: WorldMap, time: number): void {
+  // Vertical shimmering reflection streaks strictly masked onto water beneath shoreline buildings
+  private renderSkylineBayReflections(world: WorldMap, game: GameData): void {
     const ctx = this.ctx;
+    const time = game.time;
     ctx.save();
+
+    // Shoreline hotels & skyline towers reflecting vertically onto bay & ocean water
     for (let i = 0; i < world.buildings.length; i += 2) {
       const b = world.buildings[i];
-      if (b.h < 150 || b.x < 3800) continue;
+      if (!b.isHotel && b.h < 130) continue;
       const toCamX = this.camX - b.x;
       const toCamY = this.camY - b.y;
       const dist = Math.hypot(toCamX, toCamY) || 1;
+      if (dist > 9400) continue;
       const ndx = toCamX / dist;
       const ndy = toCamY / dist;
-      const bx = b.x + ndx * (b.w * 0.55);
-      const by = b.y + ndy * (b.d * 0.55);
+      const bx = b.x + ndx * (b.w * 0.56);
+      const by = b.y + ndy * (b.d * 0.56);
       const base = this.project(bx, by, 1);
-      if (!base.ok || base.d > 9400 || base.x < -40 || base.x > BUF_W + 40 || base.y < this.horizonY + 2) continue;
-      const reflH = Math.max(10, Math.min(54, Math.round(b.h * base.scale * 0.48)));
-      const rw = Math.max(2, Math.min(12, Math.round(b.w * base.scale * 0.58)));
-      const sway = Math.round(Math.sin(time * 2.6 + b.id) * 1.6);
-      const baseAlpha = Math.max(0.10, Math.min(0.28, (1 - base.d / 9600) * 0.34));
-      ctx.fillStyle = b.id % 2 === 0 ? '#4ef4ff' : '#ff4eb8';
+      if (!base.ok || base.x < -40 || base.x > BUF_W + 40 || base.y < this.horizonY + 2) continue;
+
+      const reflH = Math.max(8, Math.min(54, Math.round(b.h * base.scale * 0.46)));
+      const rw = Math.max(2, Math.min(12, Math.round(b.w * base.scale * 0.54)));
+      const baseAlpha = Math.max(0.08, Math.min(0.26, (1 - base.d / 9600) * 0.3));
+      const hash = (b.id * 31 + Math.round(b.x)) >>> 0;
+      ctx.fillStyle = hash % 3 === 0 ? '#4ef4ff' : hash % 3 === 1 ? '#ff4eb8' : '#ffd2a8';
+
       for (let ry = 2; ry < reflH; ry += 3) {
-        const step = ry * 32;
+        const step = ry * 28;
         if (!world.isWaterAt(bx + ndx * step, by + ndy * step)) continue;
-        const w = Math.max(1, rw - Math.floor(ry / 13));
-        ctx.globalAlpha = baseAlpha * (1 - ry / (reflH + 12));
-        ctx.fillRect(Math.round(base.x) + sway - Math.floor(w / 2), Math.round(base.y) + ry, w, 2);
+        const ripple = Math.sin(time * 3.4 + b.id * 1.1 + ry * 0.45) * 1.6;
+        const w = Math.max(1, rw - Math.floor(ry / 12));
+        ctx.globalAlpha = baseAlpha * (1 - ry / (reflH + 10));
+        ctx.fillRect(Math.round(base.x + ripple - w * 0.5), Math.round(base.y) + ry, w, 2);
       }
     }
+
     ctx.restore();
   }
 
@@ -1238,41 +1280,27 @@ export class NeonRenderer {
     items.sort((a, b) => b.distSq - a.distSq);
     for (let i = 0; i < items.length; i++) items[i].draw();
 
-    // Floating animated 3D guide chevrons flowing smoothly from active ring toward next ring
+    // Subtle 5-dot pixel beacon chain leading straight from the current ring to the next ring
     if (!game.isFreeMode && (game.mode === 'PLAYING' || game.mode === 'TAKEOFF')) {
       const rA = game.rings[game.currentRingIndex];
       const rB = game.rings[game.currentRingIndex + 1];
       if (rA && rB && !rA.passed) {
         const ctx = this.ctx;
         ctx.save();
-        for (let k = 1; k <= 4; k++) {
-          const t = k / 5;
-          const p0 = this.project(
+        for (let k = 1; k <= 5; k++) {
+          const t = k / 6;
+          const gp = this.project(
             rA.x + (rB.x - rA.x) * t,
             rA.y + (rB.y - rA.y) * t,
-            rA.z + (rB.z - rA.z) * t + Math.sin(t * Math.PI) * 18,
+            rA.z + (rB.z - rA.z) * t,
           );
-          const p1 = this.project(
-            rA.x + (rB.x - rA.x) * (t + 0.045),
-            rA.y + (rB.y - rA.y) * (t + 0.045),
-            rA.z + (rB.z - rA.z) * (t + 0.045) + Math.sin((t + 0.045) * Math.PI) * 18,
-          );
-          if (!p0.ok || !p1.ok) continue;
-          const wave = (Math.sin(game.time * 7.5 - k * 1.15) + 1) * 0.5;
-          const dirAng = Math.atan2(p1.y - p0.y, p1.x - p0.x);
-          const arm = Math.max(3, Math.min(8, Math.round(p0.scale * 24)));
-          ctx.save();
-          ctx.translate(Math.round(p0.x), Math.round(p0.y));
-          ctx.rotate(dirAng);
-          ctx.globalAlpha = 0.28 + wave * 0.7;
-          ctx.strokeStyle = wave > 0.55 ? '#9afcff' : '#ff52b8';
-          ctx.lineWidth = wave > 0.55 ? 2 : 1.5;
-          ctx.beginPath();
-          ctx.moveTo(-arm, -arm * 0.72);
-          ctx.lineTo(0, 0);
-          ctx.lineTo(-arm, arm * 0.72);
-          ctx.stroke();
-          ctx.restore();
+          if (!gp.ok || gp.x < -8 || gp.x > BUF_W + 8 || gp.y < -8 || gp.y > BUF_H + 8) continue;
+          const pulse = Math.sin(game.time * 6 - k * 0.9) > 0;
+          const sz = pulse ? 3 : 2;
+          const half = Math.floor(sz * 0.5);
+          ctx.globalAlpha = pulse ? 0.78 : 0.42;
+          ctx.fillStyle = k % 2 === 0 ? '#9afcff' : '#ff72c9';
+          ctx.fillRect(Math.round(gp.x) - half, Math.round(gp.y) - half, sz, sz);
         }
         ctx.restore();
       }
@@ -1524,9 +1552,10 @@ export class NeonRenderer {
     ctx.fill();
   }
 
-  // Rich 1980s neon coastal skyline architecture with vertical twilight gradients,
-  // crisp pixel window grids, Art Deco fins & blade signs, glowing corner strips, rooftop neon emblems & pools!
-  private drawBuilding(b: Building, time: number, dist: number): void {
+  // Coastal neon skyline architecture with 576+ deterministic position-hashed facade designs per type:
+  // pastel art deco beach hotels & tall glass towers with stepped/ziggurat crowns, corner towers,
+  // vertical neon fins, neon trim & rooftop signs, continuous lit window strips, balconies, lobby glow & rooftop pools!
+  private drawBuilding(b: Building, _time: number, dist: number): void {
     const hw = b.w * 0.5;
     const hd = b.d * 0.5;
     const topZ = b.h;
@@ -1542,16 +1571,56 @@ export class NeonRenderer {
 
     if (b0.fwd < 0 && b1.fwd < 0 && b2.fwd < 0 && b3.fwd < 0) return;
 
-    const fog = dist > 3500 ? Math.min(0.68, ((dist - 3500) / 8800) * 0.72) : 0;
-    const wallLit = blendFog(b.wallColor, fog);
-    const wallShade = blendFog(b.sideColor, fog);
-    const baseDark = blendFog(b.isHotel ? '#28104a' : '#0f0628', Math.min(0.75, fog * 0.92));
-    const roofCol = blendFog(b.roofColor, fog * 0.85);
-    const trimCol = blendFog(b.trimColor, fog * 0.4);
-    const winWarm = blendFog('#ffdda6', fog * 0.4);
-    const winCyan = blendFog(b.windowColor, fog * 0.35);
-    const winRose = blendFog(b.windowAltColor, fog * 0.38);
-    const darkGlass = blendFog(b.isHotel ? '#2d124c' : '#0f0628', fog * 0.75);
+    // Deterministic position hash (never flickers, 1,152 unique architectural variations across types!)
+    const posHash = Math.imul((Math.round(b.x) * 73856093) ^ (Math.round(b.y) * 19349663) ^ (b.id * 83492791), 2654435761) >>> 0;
+    const palIdx = posHash % 6;
+    const winPattern = (posHash >>> 4) % 4;
+    const crownStyle = (posHash >>> 7) % 4;
+    const finStyle = (posHash >>> 10) % 2;
+    const trimIdx = (posHash >>> 12) % 3;
+
+    // Distinct coastal pastel Art Deco palettes (hotels) & neon glass tower palettes (downtown)
+    // Deeper shadowed faces sharpen sun-vs-shadow 3D separation and strengthen city scale.
+    const hotelWalls: Array<[string, string, string]> = [
+      ['#f29eb8', '#703472', '#3c144e'], // orchid pink
+      ['#ffb296', '#763854', '#3d163c'], // coral cream
+      ['#78d6cc', '#20586e', '#122a4d'], // mint teal
+      ['#f5d292', '#744c4c', '#3b1c40'], // warm butter gold
+      ['#c9a6f0', '#4f2d78', '#2a124e'], // pearl lavender
+      ['#ffd2bc', '#744064', '#361644'], // seafoam peach
+    ];
+    const towerWalls: Array<[string, string, string]> = [
+      ['#267c9e', '#0c2d52', '#071432'], // deep teal glass
+      ['#7c2c8e', '#2a0e48', '#14062b'], // neon pink glass
+      ['#98486c', '#361538', '#190829'], // coral sunset glass
+      ['#6e6288', '#241e42', '#110c2b'], // cream-gold deco glass
+      ['#4c369c', '#1a0f4a', '#0c062e'], // electric lavender glass
+      ['#36688e', '#122647', '#09122e'], // champagne-cyan glass
+    ];
+    const trimPairs: Array<[string, string]> = [
+      ['#42f4ff', '#ff4cb8'],
+      ['#ff9c78', '#ffe28a'],
+      ['#c49eff', '#4cf2ff'],
+    ];
+
+    const wallSet = b.isHotel ? hotelWalls[palIdx] : towerWalls[palIdx];
+    const [trimPrimary, trimSecondary] = trimPairs[trimIdx];
+
+    const fog = dist > 3800 ? Math.min(0.68, ((dist - 3800) / 10200) * 0.72) : 0;
+    const wallLit = blendFog(wallSet[0], fog);
+    const wallShade = blendFog(wallSet[1], fog);
+    const baseDark = blendFog(wallSet[2], Math.min(0.75, fog * 0.92));
+    const roofCol = blendFog(b.isHotel ? '#481c62' : '#140a34', fog * 0.85);
+    const trimCol = blendFog(trimPrimary, fog * 0.35);
+    const trimAlt = blendFog(trimSecondary, fog * 0.38);
+
+    const winGold = blendFog('#ffe29c', fog * 0.36);
+    const winCyan = blendFog('#7cf8ff', fog * 0.34);
+    const winPink = blendFog('#ff8cd6', fog * 0.36);
+    const winCoral = blendFog('#ffaa8e', fog * 0.38);
+    const winWarm = blendFog('#fff0d2', fog * 0.34);
+    const darkGlass = blendFog(b.isHotel ? '#2c124c' : '#0b0422', fog * 0.72);
+    const winPalette = [winGold, winCyan, winPink, winCoral, winWarm];
 
     const makeFaceGrad = (bl: CamVec, br: CamVec, tr: CamVec, tl: CamVec, lit: boolean): string | CanvasGradient => {
       if (bl.fwd < FLIGHT.NEAR_CLIP || tl.fwd < FLIGHT.NEAR_CLIP || dist > 7800) {
@@ -1562,14 +1631,15 @@ export class NeonRenderer {
       if (Math.abs(tMid.y - bMid.y) < 8) return lit ? wallLit : wallShade;
       const g = this.ctx.createLinearGradient(tMid.x, tMid.y, bMid.x, bMid.y);
       if (b.isHotel) {
-        g.addColorStop(0.0, lit ? blendFog('#ffa0d8', fog * 0.5) : blendFog('#a456a8', fog * 0.62));
-        g.addColorStop(0.35, lit ? wallLit : wallShade);
-        g.addColorStop(1.0, baseDark);
+        g.addColorStop(0.0, lit ? blendFog(trimIdx === 1 ? '#ffc8a8' : '#ffaee0', fog * 0.45) : blendFog('#9c56a4', fog * 0.6));
+        g.addColorStop(0.32, lit ? wallLit : wallShade);
+        g.addColorStop(0.86, baseDark);
+        g.addColorStop(1.0, '#1e0b38');
       } else {
-        g.addColorStop(0.0, lit ? blendFog(b.id % 2 === 0 ? '#96f0ff' : '#ff8fd3', fog * 0.45) : blendFog('#562a8c', fog * 0.6));
-        g.addColorStop(0.22, lit ? wallLit : wallShade);
-        g.addColorStop(0.84, lit ? blendFog('#1e0c46', fog * 0.8) : baseDark);
-        g.addColorStop(1.0, '#09031c');
+        g.addColorStop(0.0, lit ? blendFog(trimPrimary, fog * 0.46) : blendFog(trimSecondary, fog * 0.64));
+        g.addColorStop(0.18, lit ? wallLit : wallShade);
+        g.addColorStop(0.82, baseDark);
+        g.addColorStop(1.0, '#0a031e');
       }
       return g;
     };
@@ -1583,80 +1653,61 @@ export class NeonRenderer {
     for (const f of faces) {
       this.drawClippedQuad(f.bl, f.br, f.tr, f.tl, makeFaceGrad(f.bl, f.br, f.tr, f.tl, f.lit));
 
-      // Grounded base shadow skirt
-      if (dist < 4200) {
+      // Street-level glowing lobby band & canopy marquee (gives realistic grounded glow!)
+      if (dist < 4600) {
         this.drawClippedQuad(
           f.bl,
           f.br,
-          this.lerpVec(f.br, f.tr, 0.14),
-          this.lerpVec(f.bl, f.tl, 0.14),
-          'rgba(6, 2, 18, 0.45)',
+          this.lerpVec(f.br, f.tr, 0.11),
+          this.lerpVec(f.bl, f.tl, 0.11),
+          f.lit ? (b.isHotel ? 'rgba(255, 198, 152, 0.62)' : 'rgba(104, 240, 255, 0.42)') : 'rgba(12, 4, 28, 0.5)',
         );
-      }
-
-      // Luminous vertical neon corner light strips giving skyscrapers bold night outlines!
-      if (dist < 5600) {
-        this.drawClippedLine(f.bl, f.tl, f.lit ? trimCol : 'rgba(98,236,255,0.34)', 1.2);
-        this.drawClippedLine(f.br, f.tr, f.lit ? (b.id % 2 === 0 ? '#ff52b8' : '#58f3ff') : 'rgba(120,48,150,0.35)', 1.0);
-        if (b.isHotel) {
-          this.drawClippedLine(this.lerpVec(f.bl, f.tl, 0.93), this.lerpVec(f.br, f.tr, 0.93), trimCol, 1.6);
-          this.drawClippedLine(this.lerpVec(f.bl, f.tl, 0.62), this.lerpVec(f.br, f.tr, 0.62), 'rgba(142,249,255,0.55)', 1.0);
-          this.drawClippedLine(this.lerpVec(f.bl, f.tl, 0.18), this.lerpVec(f.br, f.tr, 0.18), '#ff6ec7', 1.3);
-          // Art Deco vertical facade fins (center & flanking ribs)
-          if (dist < 3800) {
-            for (const fu of [0.28, 0.5, 0.72]) {
-              const fb = this.lerpVec(f.bl, f.br, fu);
-              const ft = this.lerpVec(f.tl, f.tr, fu);
-              this.drawClippedLine(fb, this.lerpVec(fb, ft, fu === 0.5 ? 1.06 : 0.97), fu === 0.5 ? trimCol : 'rgba(255, 224, 245, 0.45)', fu === 0.5 ? 1.5 : 1.0);
-            }
-          }
-          // Vertical geometric neon blade sign on alternating pastel beach hotels
-          if (f.lit && b.id % 2 === 0 && dist < 3400) {
-            const sb = this.lerpVec(f.br, f.tr, 0.24);
-            const st = this.lerpVec(f.br, f.tr, 0.78);
-            this.drawClippedLine(sb, st, b.id % 4 === 0 ? '#3ef2ff' : '#ff4eb8', 3.0);
-            this.drawClippedLine(sb, st, '#ffffff', 1.0);
-          }
+        if (f.lit && dist < 3400) {
+          this.drawClippedLine(
+            this.lerpVec(f.bl, f.tl, 0.115),
+            this.lerpVec(f.br, f.tr, 0.115),
+            trimAlt,
+            1.4,
+          );
         }
       }
 
-      // Crisp clustered neon pixel windows
-      if (dist < 8200) {
-        if (b.kind === 'glass' || b.kind === 'spire') {
-          const rows = dist > 3800 ? Math.min(7, Math.max(4, Math.floor(b.rows * 0.45))) : Math.min(13, Math.max(6, b.rows));
+      // Continuous lit window strips & varied Deco window bays
+      if (dist < 8400) {
+        if (!b.isHotel && (winPattern === 0 || winPattern === 1 || b.kind === 'glass' || b.kind === 'spire')) {
+          const rows = dist > 4200 ? Math.min(7, Math.max(4, Math.floor(b.rows * 0.45))) : Math.min(13, Math.max(6, b.rows));
           for (let r = 1; r < rows; r++) {
-            const band = Math.sin(r * 0.72 + b.id * 1.9 + (f.lit ? 0 : 1.1));
-            const v0 = (r - 0.18) / rows;
-            const v1 = (r + 0.18) / rows;
+            const wave = Math.sin(r * 0.85 + posHash * 0.001 + (f.lit ? 0 : 1.3));
+            const v0 = (r - 0.17) / rows;
+            const v1 = (r + 0.17) / rows;
             const l0 = this.lerpVec(f.bl, f.tl, v0);
             const r0 = this.lerpVec(f.br, f.tr, v0);
             const l1 = this.lerpVec(f.bl, f.tl, v1);
             const r1 = this.lerpVec(f.br, f.tr, v1);
-            if (band > 0.12) {
-              const segStart = band > 0.55 ? 0.08 : 0.16;
-              const segEnd = band > 0.55 ? 0.92 : 0.76;
-              const huePick = (b.id + Math.floor(r / 3)) % 3;
-              const wCol = huePick === 0 ? winCyan : huePick === 1 ? winWarm : winRose;
+            if (winPattern === 0 ? wave > -0.22 : wave > 0.08) {
+              const s0 = winPattern === 1 && wave < 0.48 ? 0.14 : 0.06;
+              const s1 = winPattern === 1 && wave < 0.48 ? 0.86 : 0.94;
+              const col = winPalette[(posHash + r + (f.lit ? 0 : 2)) % 5];
               this.drawClippedQuad(
-                this.lerpVec(l0, r0, segStart),
-                this.lerpVec(l0, r0, segEnd),
-                this.lerpVec(l1, r1, segEnd),
-                this.lerpVec(l1, r1, segStart),
-                wCol,
+                this.lerpVec(l0, r0, s0),
+                this.lerpVec(l0, r0, s1),
+                this.lerpVec(l1, r1, s1),
+                this.lerpVec(l1, r1, s0),
+                col,
               );
             } else if (dist < 3200) {
               this.drawClippedQuad(
-                this.lerpVec(l0, r0, 0.08),
-                this.lerpVec(l0, r0, 0.92),
-                this.lerpVec(l1, r1, 0.92),
-                this.lerpVec(l1, r1, 0.08),
+                this.lerpVec(l0, r0, 0.06),
+                this.lerpVec(l0, r0, 0.94),
+                this.lerpVec(l1, r1, 0.94),
+                this.lerpVec(l1, r1, 0.06),
                 darkGlass,
               );
             }
           }
         } else {
-          const rows = dist > 3600 ? Math.min(5, Math.max(3, Math.floor(b.rows * 0.5))) : Math.min(9, Math.max(3, b.rows));
-          const cols = dist > 3600 ? 3 : Math.min(5, Math.max(3, b.cols));
+          const rows = dist > 3800 ? Math.min(5, Math.max(3, Math.floor(b.rows * 0.5))) : Math.min(9, Math.max(4, b.rows));
+          const cols = dist > 3800 ? 3 : winPattern === 2 ? 4 : Math.min(6, Math.max(3, b.cols));
           for (let r = 1; r < rows; r++) {
             const v0 = (r - 0.18) / rows;
             const v1 = (r + 0.18) / rows;
@@ -1665,10 +1716,11 @@ export class NeonRenderer {
             const l1 = this.lerpVec(f.bl, f.tl, v1);
             const r1 = this.lerpVec(f.br, f.tr, v1);
             for (let c = 0; c < cols; c++) {
-              const u0 = 0.10 + (c / cols) * 0.80;
-              const u1 = u0 + (0.80 / cols) * 0.65;
-              const hVal = Math.sin(b.id * 3.1 + r * 1.4 + c * 0.9);
-              const col = hVal > 0.32 ? winWarm : hVal < -0.52 ? winCyan : hVal > 0.05 ? winRose : darkGlass;
+              const u0 = 0.09 + (c / cols) * 0.82;
+              const u1 = u0 + (0.82 / cols) * (winPattern === 2 ? 0.52 : 0.72);
+              const hVal = Math.sin(posHash * 0.01 + r * 1.65 + c * 1.15);
+              const col =
+                hVal > 0.25 ? winGold : hVal < -0.5 ? winCyan : hVal > -0.05 ? winPink : hVal > -0.25 ? winCoral : darkGlass;
               this.drawClippedQuad(
                 this.lerpVec(l0, r0, u0),
                 this.lerpVec(l0, r0, u1),
@@ -1677,39 +1729,77 @@ export class NeonRenderer {
                 col,
               );
             }
+            // Horizontal pastel hotel balcony ledges
+            if (b.isHotel && dist < 3400 && (r % 2 === 0 || winPattern === 3)) {
+              this.drawClippedLine(l0, r0, f.lit ? 'rgba(255, 224, 245, 0.42)' : 'rgba(130, 88, 168, 0.28)', 1.0);
+            }
           }
+        }
+      }
+
+      // Luminous vertical neon corner light edges, Art Deco fins & vertical blade signs
+      if (dist < 6200) {
+        this.drawClippedLine(f.bl, f.tl, f.lit ? trimCol : 'rgba(98,236,255,0.34)', f.lit ? 1.4 : 1.0);
+        this.drawClippedLine(f.br, f.tr, f.lit ? trimAlt : 'rgba(150,70,170,0.34)', f.lit ? 1.2 : 0.9);
+        this.drawClippedLine(f.tl, f.tr, f.lit ? trimCol : trimAlt, 1.3);
+
+        if (b.isHotel && dist < 4400) {
+          this.drawClippedLine(this.lerpVec(f.bl, f.tl, 0.92), this.lerpVec(f.br, f.tr, 0.92), trimCol, 1.5);
+          this.drawClippedLine(this.lerpVec(f.bl, f.tl, 0.56), this.lerpVec(f.br, f.tr, 0.56), trimAlt, 1.0);
+
+          // Vertical facade fins rising above roofline for crisp Art Deco silhouette
+          const finUs = finStyle === 0 ? [0.5] : [0.22, 0.78];
+          for (const fu of finUs) {
+            const fb = this.lerpVec(f.bl, f.br, fu);
+            const ft = this.lerpVec(f.tl, f.tr, fu);
+            this.drawClippedLine(fb, this.lerpVec(fb, ft, 1.07), f.lit ? trimCol : trimAlt, finStyle === 0 ? 1.8 : 1.3);
+          }
+
+          // Glowing vertical neon hotel sign blade on alternating strip facades
+          if (f.lit && (posHash & 1) === 0 && dist < 3600) {
+            const sb = this.lerpVec(f.br, f.tr, 0.22);
+            const st = this.lerpVec(f.br, f.tr, 0.80);
+            this.drawClippedLine(sb, st, trimAlt, 3.0);
+            this.drawClippedLine(sb, st, '#ffffff', 1.0);
+          }
+        } else if (!b.isHotel && finStyle === 1 && dist < 4200) {
+          // Tall glass tower vertical neon accent spine
+          const mb = this.lerpVec(f.bl, f.br, 0.5);
+          const mt = this.lerpVec(f.tl, f.tr, 0.5);
+          this.drawClippedLine(mb, mt, f.lit ? trimAlt : 'rgba(92,236,255,0.28)', 1.2);
         }
       }
     }
 
-    // Rooftop crown, glowing trim, infinity pools & helipads
+    // Rooftop deck, neon parapet trim, glowing pools, lower-roof palms & rooftop neon sign bars
     if (this.camZ > topZ) {
       this.drawClippedQuad(t0, t1, t2, t3, roofCol, trimCol, 1);
       if (dist < 5600) {
-        const iw = hw * 0.80;
-        const id = hd * 0.80;
+        const iw = hw * 0.82;
+        const id = hd * 0.82;
         this.drawClippedQuad(
           this.toCam(b.x - iw, b.y - id, topZ + 0.5),
           this.toCam(b.x + iw, b.y - id, topZ + 0.5),
           this.toCam(b.x + iw, b.y + id, topZ + 0.5),
           this.toCam(b.x - iw, b.y + id, topZ + 0.5),
-          blendFog(b.isHotel ? '#5c2d80' : '#1b0f3e', fog * 0.8),
+          blendFog(b.isHotel ? '#4e2472' : '#180c3a', fog * 0.8),
         );
-        if (b.isHotel && b.w >= 72) {
-          // Glowing cyan rooftop pool
+
+        // Glowing cyan rooftop pool on lower beach hotels
+        if (b.isHotel && b.w >= 64) {
           this.drawClippedQuad(
-            this.toCam(b.x - hw * 0.46, b.y - hd * 0.32, topZ + 1),
-            this.toCam(b.x + hw * 0.22, b.y - hd * 0.32, topZ + 1),
-            this.toCam(b.x + hw * 0.22, b.y + hd * 0.26, topZ + 1),
-            this.toCam(b.x - hw * 0.46, b.y + hd * 0.26, topZ + 1),
-            blendFog('#32ebff', fog * 0.45),
-            blendFog('#e0ffff', fog * 0.45),
+            this.toCam(b.x - hw * 0.44, b.y - hd * 0.30, topZ + 1),
+            this.toCam(b.x + hw * 0.20, b.y - hd * 0.30, topZ + 1),
+            this.toCam(b.x + hw * 0.20, b.y + hd * 0.24, topZ + 1),
+            this.toCam(b.x - hw * 0.44, b.y + hd * 0.24, topZ + 1),
+            blendFog('#2deaff', fog * 0.42),
+            blendFog('#e6ffff', fog * 0.42),
             1,
           );
-        } else if (!b.isHotel && !b.stepTier && dist < 3600) {
-          // Rooftop mechanical penthouse box & trim so non-stepped towers never read as plain boxes
-          const mw = hw * 0.34;
-          const md = hd * 0.34;
+        } else if (!b.isHotel && !b.stepTier && dist < 3800) {
+          // Mechanical penthouse or sleek neon rooftop sign bar
+          const mw = hw * 0.36;
+          const md = hd * 0.36;
           const mh = 12;
           const mb0 = this.toCam(b.x - mw, b.y - md, topZ);
           const mb1 = this.toCam(b.x + mw, b.y - md, topZ);
@@ -1721,21 +1811,207 @@ export class NeonRenderer {
           const mt3 = this.toCam(b.x - mw, b.y + md, topZ + mh);
           if (this.camY > b.y + md) this.drawClippedQuad(mb3, mb2, mt2, mt3, wallLit);
           if (this.camX < b.x - mw) this.drawClippedQuad(mb0, mb3, mt3, mt0, wallShade);
-          if (this.camZ > topZ + mh) this.drawClippedQuad(mt0, mt1, mt2, mt3, roofCol, trimCol, 0.8);
+          if (this.camZ > topZ + mh) this.drawClippedQuad(mt0, mt1, mt2, mt3, roofCol, trimAlt, 0.9);
         }
       }
     } else {
       this.drawClippedLine(t0, t1, trimCol, 1.3);
-      this.drawClippedLine(t1, t2, trimCol, 1.3);
+      this.drawClippedLine(t1, t2, trimAlt, 1.3);
       this.drawClippedLine(t2, t3, trimCol, 1.3);
-      this.drawClippedLine(t3, t0, trimCol, 1.3);
+      this.drawClippedLine(t3, t0, trimAlt, 1.3);
     }
 
-    // Stepped Art Deco setback tier
-    if (b.stepTier && dist < 5200) {
-      const shw = hw * 0.58;
-      const shd = hd * 0.58;
-      const sh = b.isHotel ? 15 : 34;
+    // Bold, unmistakable skyline landmark crowns (pure architectural silhouettes, zero names or labels)
+    const isHeroSpire = b.kind === 'spire';
+    const isSailTower = b.kind === 'glass' && b.h >= 330;
+    const isTieredCrown = b.kind === 'stepped' && b.h >= 340;
+    const isPortalTwin = b.kind === 'twin' && b.h >= 310;
+    const isDiamondFin = b.kind === 'tower' && b.h >= 360;
+    const isHaloCylinder = b.kind === 'tower' && b.h >= 300 && b.h < 360;
+    const isLandmark = isHeroSpire || isSailTower || isTieredCrown || isPortalTwin || isDiamondFin || isHaloCylinder;
+
+    if (isLandmark && dist < 13600) {
+      if (isHeroSpire) {
+        // Grand multi-tier stepped centerpiece tower glowing brightly across the entire bay
+        const tiers: Array<[number, number, string]> = [
+          [0.84, 38, '#4cf2ff'],
+          [0.64, 36, '#ffffff'],
+          [0.44, 34, '#ff4eb8'],
+          [0.24, 28, '#78f9ff'],
+        ];
+        let zCur = topZ;
+        for (const [ratio, th, col] of tiers) {
+          const rw = hw * ratio;
+          const rd = hd * ratio;
+          const c = blendFog(col, fog * 0.22);
+          const lb0 = this.toCam(b.x - rw, b.y - rd, zCur);
+          const lb1 = this.toCam(b.x + rw, b.y - rd, zCur);
+          const lb2 = this.toCam(b.x + rw, b.y + rd, zCur);
+          const lb3 = this.toCam(b.x - rw, b.y + rd, zCur);
+          const lt0 = this.toCam(b.x - rw, b.y - rd, zCur + th);
+          const lt1 = this.toCam(b.x + rw, b.y - rd, zCur + th);
+          const lt2 = this.toCam(b.x + rw, b.y + rd, zCur + th);
+          const lt3 = this.toCam(b.x - rw, b.y + rd, zCur + th);
+          if (this.camY < b.y - rd) this.drawClippedQuad(lb0, lb1, lt1, lt0, blendFog(col === '#ffffff' ? '#bceeff' : col, fog * 0.35));
+          if (this.camY > b.y + rd) this.drawClippedQuad(lb3, lb2, lt2, lt3, blendFog(col === '#ffffff' ? '#e8ffff' : col, fog * 0.3));
+          if (this.camX < b.x - rw) this.drawClippedQuad(lb0, lb3, lt3, lt0, blendFog(col === '#ffffff' ? '#e8ffff' : col, fog * 0.3));
+          if (this.camX > b.x + rw) this.drawClippedQuad(lb1, lb2, lt2, lt1, blendFog(col === '#ffffff' ? '#bceeff' : col, fog * 0.35));
+          this.drawClippedLine(lt0, lt1, '#ffffff', 2.0);
+          this.drawClippedLine(lt1, lt2, c, 2.0);
+          this.drawClippedLine(lt2, lt3, '#ffffff', 2.0);
+          this.drawClippedLine(lt3, lt0, c, 2.0);
+          if (this.camZ > zCur + th) this.drawClippedQuad(lt0, lt1, lt2, lt3, roofCol, c, 1.4);
+          zCur += th;
+        }
+        // Full-height glowing corner light pillars ascending the shaft & soaring spire
+        this.drawClippedLine(b0, t0, '#a8ffff', 2.6);
+        this.drawClippedLine(b1, t1, '#ff72c9', 2.2);
+        this.drawClippedLine(b2, t2, '#a8ffff', 2.6);
+        this.drawClippedLine(b3, t3, '#ff72c9', 2.2);
+        const sBase = this.toCam(b.x, b.y, zCur);
+        const sTip = this.toCam(b.x, b.y, zCur + (b.spireHeight ?? 118));
+        this.drawClippedLine(sBase, sTip, blendFog('#78f9ff', fog * 0.2), 3.6);
+        this.drawClippedLine(sBase, sTip, '#ffffff', 1.4);
+      } else if (isSailTower) {
+        // Dramatic sweeping curved sail-blade skyscraper crown visible across the bay
+        const lowZ = topZ + 18;
+        const highZ = topZ + 102;
+        const fL = this.toCam(b.x - hw * 0.96, b.y, topZ);
+        const fR = this.toCam(b.x + hw * 0.96, b.y, topZ);
+        const fTopL = this.toCam(b.x - hw * 0.96, b.y, highZ);
+        const fMid = this.toCam(b.x, b.y + hd * 0.28, topZ + 76);
+        const fTopR = this.toCam(b.x + hw * 0.96, b.y, lowZ);
+        const sailCol = blendFog('#1e7ca8', fog * 0.55);
+        const sailRim = blendFog('#b5fcff', fog * 0.22);
+        this.drawClippedQuad(fL, fR, fTopR, fTopL, sailCol, sailRim, 1.8);
+        this.drawClippedLine(fTopL, fMid, '#ffffff', 2.8);
+        this.drawClippedLine(fMid, fTopR, sailRim, 2.4);
+        // Gleaming full-height silver-cyan vertical ribs on the sail facade
+        for (let fi = -2; fi <= 2; fi++) {
+          const fu = 0.5 + fi * 0.16;
+          const fb = this.lerpVec(fL, fR, fu);
+          const ft = this.lerpVec(fTopL, fTopR, fu);
+          this.drawClippedLine(fb, ft, blendFog('#9cfcff', fog * 0.35), 1.3);
+        }
+        this.drawClippedLine(b0, t0, sailRim, 1.8);
+        this.drawClippedLine(b3, t3, sailRim, 1.8);
+      } else if (isTieredCrown) {
+        // Iconic 3-tier blazing illuminated stepped light-band crown (unmistakable night skyline hero!)
+        const bands: Array<[number, number, string]> = [
+          [0.92, 34, '#ff6ec7'],
+          [0.72, 38, '#f5ffff'],
+          [0.50, 36, '#4cf2ff'],
+        ];
+        let zCur = topZ;
+        for (const [ratio, bh, glow] of bands) {
+          const rw = hw * ratio;
+          const rd = hd * ratio;
+          const glowCol = blendFog(glow, fog * 0.22);
+          const sb0 = this.toCam(b.x - rw, b.y - rd, zCur);
+          const sb1 = this.toCam(b.x + rw, b.y - rd, zCur);
+          const sb2 = this.toCam(b.x + rw, b.y + rd, zCur);
+          const sb3 = this.toCam(b.x - rw, b.y + rd, zCur);
+          const st0 = this.toCam(b.x - rw, b.y - rd, zCur + bh);
+          const st1 = this.toCam(b.x + rw, b.y - rd, zCur + bh);
+          const st2 = this.toCam(b.x + rw, b.y + rd, zCur + bh);
+          const st3 = this.toCam(b.x - rw, b.y + rd, zCur + bh);
+          if (this.camY < b.y - rd) this.drawClippedQuad(sb0, sb1, st1, st0, glowCol);
+          if (this.camY > b.y + rd) this.drawClippedQuad(sb3, sb2, st2, st3, glowCol);
+          if (this.camX < b.x - rw) this.drawClippedQuad(sb0, sb3, st3, st0, glowCol);
+          if (this.camX > b.x + rw) this.drawClippedQuad(sb1, sb2, st2, st1, glowCol);
+          this.drawClippedLine(st0, st1, '#ffffff', 1.8);
+          this.drawClippedLine(st2, st3, '#ffffff', 1.8);
+          if (this.camZ > zCur + bh) this.drawClippedQuad(st0, st1, st2, st3, roofCol, glowCol, 1.2);
+          zCur += bh;
+        }
+        // Vertical glowing light strips tying the dark tower shaft into the luminous crown
+        this.drawClippedLine(this.lerpVec(b0, b1, 0.5), this.lerpVec(t0, t1, 0.5), '#78f9ff', 1.8);
+        this.drawClippedLine(this.lerpVec(b3, b2, 0.5), this.lerpVec(t3, t2, 0.5), '#ff86d2', 1.8);
+      } else if (isPortalTwin) {
+        // Soaring twin-shaft towers bridged at the summit by a glowing illuminated sky-portal arch
+        const wingW = hw * 0.34;
+        const wingH = 82;
+        const pCol = blendFog('#2d1668', fog * 0.7);
+        const neonC = blendFog('#4cf2ff', fog * 0.22);
+        const neonP = blendFog('#ff4eb8', fog * 0.22);
+        for (const side of [-1, 1]) {
+          const wx0 = b.x + side * (hw * 0.62) - wingW * 0.5;
+          const wx1 = b.x + side * (hw * 0.62) + wingW * 0.5;
+          const wy0 = b.y - hd * 0.62;
+          const wy1 = b.y + hd * 0.62;
+          const wb0 = this.toCam(wx0, wy0, topZ);
+          const wb1 = this.toCam(wx1, wy0, topZ);
+          const wb2 = this.toCam(wx1, wy1, topZ);
+          const wb3 = this.toCam(wx0, wy1, topZ);
+          const wt0 = this.toCam(wx0, wy0, topZ + wingH);
+          const wt1 = this.toCam(wx1, wy0, topZ + wingH);
+          const wt2 = this.toCam(wx1, wy1, topZ + wingH);
+          const wt3 = this.toCam(wx0, wy1, topZ + wingH);
+          if (this.camY < wy0) this.drawClippedQuad(wb0, wb1, wt1, wt0, pCol, neonC, 1.3);
+          if (this.camY > wy1) this.drawClippedQuad(wb3, wb2, wt2, wt3, pCol, neonP, 1.3);
+          if (this.camX < wx0) this.drawClippedQuad(wb0, wb3, wt3, wt0, wallLit, neonC, 1.3);
+          if (this.camX > wx1) this.drawClippedQuad(wb1, wb2, wt2, wt1, wallShade, neonP, 1.3);
+        }
+        // Bright glowing sky-bridge beam uniting both towering peaks
+        const aL = this.toCam(b.x - hw * 0.72, b.y, topZ + wingH - 10);
+        const aR = this.toCam(b.x + hw * 0.72, b.y, topZ + wingH - 10);
+        this.drawClippedLine(aL, aR, neonC, 7.2);
+        this.drawClippedLine(aL, aR, '#ffffff', 2.4);
+      } else if (isDiamondFin) {
+        // Towering asymmetrical diamond-prism wing crowning a deep-glass skyscraper
+        const dBot = this.toCam(b.x, b.y, topZ);
+        const dL = this.toCam(b.x - hw * 0.84, b.y, topZ + 38);
+        const dR = this.toCam(b.x + hw * 0.84, b.y, topZ + 62);
+        const dTop = this.toCam(b.x + hw * 0.14, b.y, topZ + 112);
+        const dRim = blendFog('#78f9ff', fog * 0.22);
+        this.drawClippedQuad(dBot, dR, dTop, dL, blendFog('#1c3278', fog * 0.55), dRim, 2.2);
+        this.drawClippedLine(dL, dTop, '#ffffff', 2.4);
+        this.drawClippedLine(dR, dTop, blendFog('#ff58bc', fog * 0.25), 2.2);
+        if (b.hasSpire) {
+          this.drawClippedLine(dTop, this.toCam(b.x + hw * 0.14, b.y, topZ + 165), '#ffffff', 2.2);
+        }
+      } else if (isHaloCylinder) {
+        // Luminous stacked ring tower capped by a large floating neon halo crown
+        const capH = 42;
+        const cw = hw * 0.58;
+        const cd = hd * 0.58;
+        const cb0 = this.toCam(b.x - cw, b.y - cd, topZ);
+        const cb1 = this.toCam(b.x + cw, b.y - cd, topZ);
+        const cb2 = this.toCam(b.x + cw, b.y + cd, topZ);
+        const cb3 = this.toCam(b.x - cw, b.y + cd, topZ);
+        const ct0 = this.toCam(b.x - cw, b.y - cd, topZ + capH);
+        const ct1 = this.toCam(b.x + cw, b.y - cd, topZ + capH);
+        const ct2 = this.toCam(b.x + cw, b.y + cd, topZ + capH);
+        const ct3 = this.toCam(b.x - cw, b.y + cd, topZ + capH);
+        if (this.camY < b.y - cd) this.drawClippedQuad(cb0, cb1, ct1, ct0, wallShade);
+        if (this.camY > b.y + cd) this.drawClippedQuad(cb3, cb2, ct2, ct3, wallLit);
+        if (this.camX < b.x - cw) this.drawClippedQuad(cb0, cb3, ct3, ct0, wallLit);
+        if (this.camX > b.x + cw) this.drawClippedQuad(cb1, cb2, ct2, ct1, wallShade);
+
+        const haloZ = topZ + capH + 28;
+        const hr = hw * 0.88;
+        const hCol = blendFog('#ff58bc', fog * 0.22);
+        const hPts: CamVec[] = [];
+        for (let hi = 0; hi < 8; hi++) {
+          const ang = (hi / 8) * Math.PI * 2;
+          hPts.push(this.toCam(b.x + Math.cos(ang) * hr, b.y + Math.sin(ang) * hr * 0.92, haloZ));
+        }
+        for (let hi = 0; hi < 8; hi++) {
+          this.drawClippedLine(hPts[hi], hPts[(hi + 1) % 8], hi % 2 === 0 ? hCol : '#a8ffff', 3.0);
+          if (hi % 2 === 0) {
+            this.drawClippedLine(this.toCam(b.x, b.y, topZ + capH - 6), hPts[hi], trimCol, 1.3);
+          }
+        }
+      }
+      return;
+    }
+
+    // Distinct silhouette crowns: stepped ziggurat setbacks, curved/chamfered caps, rooftop neon signs!
+    const doSetback = b.stepTier || (crownStyle === 0 && b.h >= 120);
+    if (doSetback && dist < 5600) {
+      const shw = hw * (crownStyle === 1 ? 0.68 : 0.56);
+      const shd = hd * (crownStyle === 1 ? 0.68 : 0.56);
+      const sh = b.isHotel ? 16 : crownStyle === 0 ? 36 : 26;
       const sb0 = this.toCam(b.x - shw, b.y - shd, topZ);
       const sb1 = this.toCam(b.x + shw, b.y - shd, topZ);
       const sb2 = this.toCam(b.x + shw, b.y + shd, topZ);
@@ -1748,87 +2024,146 @@ export class NeonRenderer {
       if (this.camY > b.y + shd) this.drawClippedQuad(sb3, sb2, st2, st3, makeFaceGrad(sb3, sb2, st2, st3, true));
       if (this.camX < b.x - shw) this.drawClippedQuad(sb0, sb3, st3, st0, makeFaceGrad(sb0, sb3, st3, st0, true));
       if (this.camX > b.x + shw) this.drawClippedQuad(sb1, sb2, st2, st1, makeFaceGrad(sb1, sb2, st2, st1, false));
-      if (this.camZ > topZ + sh) this.drawClippedQuad(st0, st1, st2, st3, roofCol, trimCol, 1);
+      if (this.camZ > topZ + sh) this.drawClippedQuad(st0, st1, st2, st3, roofCol, trimAlt, 1);
       else {
-        this.drawClippedLine(st0, st1, trimCol, 1.2);
-        this.drawClippedLine(st2, st3, trimCol, 1.2);
+        this.drawClippedLine(st0, st1, trimCol, 1.3);
+        this.drawClippedLine(st2, st3, trimAlt, 1.3);
       }
-      if (b.kind === 'twin' && dist < 4400) {
-        const cL = this.toCam(b.x - shw * 0.72, b.y, topZ + sh + 22);
-        const cR = this.toCam(b.x + shw * 0.72, b.y, topZ + sh + 22);
+      // Second sleek ziggurat tier or neon sign bar atop taller crowns
+      if ((crownStyle === 0 || b.kind === 'twin') && dist < 4400) {
+        const cL = this.toCam(b.x - shw * 0.72, b.y, topZ + sh + (b.isHotel ? 12 : 22));
+        const cR = this.toCam(b.x + shw * 0.72, b.y, topZ + sh + (b.isHotel ? 12 : 22));
         const bL = this.toCam(b.x - shw * 0.72, b.y, topZ + sh);
         const bR = this.toCam(b.x + shw * 0.72, b.y, topZ + sh);
-        this.drawClippedLine(bL, cL, trimCol, 1.8);
-        this.drawClippedLine(bR, cR, trimCol, 1.8);
-        this.drawClippedLine(cL, cR, winCyan, 2);
+        this.drawClippedLine(bL, cL, trimCol, 1.6);
+        this.drawClippedLine(bR, cR, trimAlt, 1.6);
+        this.drawClippedLine(cL, cR, winCyan, 2.2);
       }
+    } else if (crownStyle === 2 && dist < 4400) {
+      // Horizontal rooftop neon sign rail crowning beach hotels & mid-rises
+      const sL = this.toCam(b.x - hw * 0.56, b.y, topZ + 11);
+      const sR = this.toCam(b.x + hw * 0.56, b.y, topZ + 11);
+      const sBL = this.toCam(b.x - hw * 0.56, b.y, topZ);
+      const sBR = this.toCam(b.x + hw * 0.56, b.y, topZ);
+      this.drawClippedLine(sBL, sL, trimCol, 1.2);
+      this.drawClippedLine(sBR, sR, trimCol, 1.2);
+      this.drawClippedLine(sL, sR, trimAlt, 2.6);
+      this.drawClippedLine(sL, sR, '#ffffff', 0.9);
     }
 
-    // Clean structural spire mast only (no scattered blinking roof beacons or floating emblems!)
+    // Clean structural spire mast only (zero scattered blinking roof beacons!)
     if (b.hasSpire) {
-      const spBaseZ = topZ + (b.stepTier ? (b.isHotel ? 15 : 34) : 0);
+      const spBaseZ = topZ + (doSetback ? (b.isHotel ? 16 : crownStyle === 0 ? 36 : 26) : 0);
       const spH = b.spireHeight ?? 42;
       const base = this.toCam(b.x, b.y, spBaseZ);
       const tip = this.toCam(b.x, b.y, spBaseZ + spH);
-      this.drawClippedLine(base, tip, trimCol, b.kind === 'spire' ? 2 : 1.2);
+      this.drawClippedLine(base, tip, trimCol, 1.2);
     }
   }
 
+  // Detailed coastal cable-stayed causeway deck: box girders, twin piers, foam collars,
+  // lane markings, concrete parapets with neon under-lighting & dual streetlamp poles.
   private drawBridgeSegment(br: Bridge, x1: number, x2: number, dist: number): void {
     const hw = br.width * 0.5;
     const z = br.deckHeight;
-    const fog = dist > 3200 ? Math.min(0.62, ((dist - 3200) / 8600) * 0.68) : 0;
-    const deckCol = blendFog(br.deckColor, fog);
-    const trimCol = blendFog(br.trimColor, fog * 0.45);
-    const pierCol = blendFog('#3c2074', fog);
+    const fog = dist > 3800 ? Math.min(0.62, ((dist - 3800) / 10200) * 0.68) : 0;
+    const deckCol = blendFog('#1c143c', fog);
+    const girderCol = blendFog('#2d1b58', fog);
+    const girderShade = blendFog('#1a0e38', fog);
+    const trimCol = blendFog(br.trimColor, fog * 0.4);
+    const altCol = blendFog(br.id === 0 ? '#ff52b8' : '#4cf2ff', fog * 0.42);
+    const pierCol = blendFog('#362064', fog);
+    const pierLit = blendFog('#5c3c94', fog);
 
     const p1 = this.toCam(x1, br.y - hw, z);
     const p2 = this.toCam(x2, br.y - hw, z);
     const p3 = this.toCam(x2, br.y + hw, z);
     const p4 = this.toCam(x1, br.y + hw, z);
-    const g1 = this.toCam(x1, br.y - hw, z - 8);
-    const g2 = this.toCam(x2, br.y - hw, z - 8);
-    const g3 = this.toCam(x2, br.y + hw, z - 8);
-    const g4 = this.toCam(x1, br.y + hw, z - 8);
-    if (this.camY < br.y - hw) this.drawClippedQuad(g1, g2, p2, p1, pierCol);
-    if (this.camY > br.y + hw) this.drawClippedQuad(g4, g3, p3, p4, pierCol);
+    const g1 = this.toCam(x1, br.y - hw, z - 12);
+    const g2 = this.toCam(x2, br.y - hw, z - 12);
+    const g3 = this.toCam(x2, br.y + hw, z - 12);
+    const g4 = this.toCam(x1, br.y + hw, z - 12);
+
+    // Concrete support piers with cross-cap beam & crisp water-line foam collar
+    const pierX = x1;
+    const pTopL = this.toCam(pierX, br.y - hw * 0.86, z - 10);
+    const pBotL = this.toCam(pierX, br.y - hw * 0.86, 0);
+    const pTopR = this.toCam(pierX, br.y + hw * 0.86, z - 10);
+    const pBotR = this.toCam(pierX, br.y + hw * 0.86, 0);
+    this.drawClippedLine(pBotL, pTopL, pierCol, 4.2);
+    this.drawClippedLine(pBotL, pTopL, pierLit, 1.5);
+    this.drawClippedLine(pBotR, pTopR, pierCol, 4.2);
+    this.drawClippedLine(pBotR, pTopR, pierLit, 1.5);
+    this.drawClippedLine(pTopL, pTopR, girderCol, 3.0);
+    if (dist < 5600) {
+      this.drawClippedQuad(
+        this.toCam(pierX - 18, br.y - hw - 10, 1),
+        this.toCam(pierX + 18, br.y - hw - 10, 1),
+        this.toCam(pierX + 18, br.y - hw + 10, 1),
+        this.toCam(pierX - 18, br.y - hw + 10, 1),
+        'rgba(140, 248, 255, 0.25)',
+      );
+      this.drawClippedQuad(
+        this.toCam(pierX - 18, br.y + hw - 10, 1),
+        this.toCam(pierX + 18, br.y + hw - 10, 1),
+        this.toCam(pierX + 18, br.y + hw + 10, 1),
+        this.toCam(pierX - 18, br.y + hw + 10, 1),
+        'rgba(140, 248, 255, 0.25)',
+      );
+    }
+
+    // Steel box-girder fascia sides + asphalt deck
+    if (this.camY < br.y - hw) {
+      this.drawClippedQuad(g1, g2, p2, p1, girderShade);
+      this.drawClippedLine(g1, g2, trimCol, 1.2);
+    }
+    if (this.camY > br.y + hw) {
+      this.drawClippedQuad(g4, g3, p3, p4, girderCol);
+      this.drawClippedLine(g4, g3, trimCol, 1.2);
+    }
     this.drawClippedQuad(p1, p2, p3, p4, deckCol);
-    this.drawClippedLine(p1, p2, trimCol, 1.4);
-    this.drawClippedLine(p4, p3, trimCol, 1.4);
-    this.drawClippedLine(p1, this.toCam(x1, br.y - hw, 0), pierCol, 1.8);
-    this.drawClippedLine(p4, this.toCam(x1, br.y + hw, 0), pierCol, 1.8);
 
-    const refl = br.id === 0 ? 'rgba(92, 244, 255, 0.16)' : 'rgba(255, 108, 204, 0.16)';
-    this.drawClippedQuad(
-      this.toCam(x1, br.y - hw * 1.9, 1),
-      this.toCam(x2, br.y - hw * 1.9, 1),
-      this.toCam(x2, br.y + hw * 1.9, 1),
-      this.toCam(x1, br.y + hw * 1.9, 1),
-      refl,
-    );
+    // Center median strip & crisp glowing outer parapet barriers
+    const m1 = this.toCam(x1, br.y, z + 1);
+    const m2 = this.toCam(x2, br.y, z + 1);
+    this.drawClippedLine(m1, m2, altCol, 1.1);
+    this.drawClippedLine(p1, p2, trimCol, 1.8);
+    this.drawClippedLine(p4, p3, trimCol, 1.8);
 
-    const lamp = this.project((x1 + x2) * 0.5, br.y - hw, z + 6);
-    if (lamp.ok && lamp.scale > 0.04) {
-      const ctx = this.ctx;
-      ctx.fillStyle = '#f2ffff';
-      ctx.fillRect(Math.round(lamp.x), Math.round(lamp.y), 2, 2);
+    // Dual glowing streetlamp poles rising cleanly along both sides of the bridge deck
+    if (dist < 6400) {
+      const lx = (x1 + x2) * 0.5;
+      for (const side of [-1, 1]) {
+        const ly = br.y + side * hw;
+        const lBase = this.toCam(lx, ly, z);
+        const lTop = this.toCam(lx, ly, z + 16);
+        this.drawClippedLine(lBase, lTop, girderCol, 1.2);
+        const lampHead = this.project(lx, ly, z + 17);
+        if (lampHead.ok && lampHead.scale > 0.03) {
+          this.ctx.fillStyle = side < 0 ? '#b5fcff' : '#ffd2ef';
+          this.ctx.fillRect(Math.round(lampHead.x - 1), Math.round(lampHead.y - 1), 2, 2);
+        }
+      }
     }
   }
 
+  // Dramatic suspension catenary + crisp diagonal fan cable-stays radiating from both pylons
   private drawBridgeCables(br: Bridge, dist: number): void {
-    const hw = br.width * 0.45;
+    const hw = br.width * 0.46;
     const pLeft = br.pylonXs[0];
     const pRight = br.pylonXs[1];
     const span = pRight - pLeft;
-    const fog = dist > 3200 ? Math.min(0.6, ((dist - 3200) / 8600) * 0.65) : 0;
-    const cableCol = br.id === 0 ? 'rgba(130, 248, 255, 0.72)' : 'rgba(255, 120, 206, 0.72)';
-    const suspCol = br.id === 0 ? 'rgba(130, 248, 255, 0.28)' : 'rgba(255, 120, 206, 0.28)';
-    const topZ = br.pylonHeight - 8;
-    const lowZ = br.deckHeight + 16;
+    const fog = dist > 3800 ? Math.min(0.6, ((dist - 3800) / 10200) * 0.65) : 0;
+    const mainCol = blendFog(br.trimColor, fog * 0.45);
+    const stayCol = br.id === 0 ? 'rgba(130, 248, 255, 0.52)' : 'rgba(255, 130, 212, 0.52)';
+    const suspCol = br.id === 0 ? 'rgba(130, 248, 255, 0.34)' : 'rgba(255, 130, 212, 0.34)';
+    const topZ = br.pylonHeight - 10;
+    const lowZ = br.deckHeight + 18;
 
-    const steps = 10;
+    const steps = 12;
     for (const sideSign of [-1, 1]) {
       const yPos = br.y + sideSign * hw;
+      // Main parabolic suspension cable + vertical deck suspenders
       for (let i = 0; i < steps; i++) {
         const t0 = i / steps;
         const t1 = (i + 1) / steps;
@@ -1836,38 +2171,93 @@ export class NeonRenderer {
         const x1 = pLeft + span * t1;
         const z0 = lowZ + (topZ - lowZ) * Math.pow(t0 * 2 - 1, 2);
         const z1 = lowZ + (topZ - lowZ) * Math.pow(t1 * 2 - 1, 2);
-        this.drawClippedLine(this.toCam(x0, yPos, z0), this.toCam(x1, yPos, z1), blendFog(br.trimColor, fog * 0.5), 1.1);
-        if (i > 0 && i % 2 === 0) {
-          this.drawClippedLine(this.toCam(x0, yPos, z0), this.toCam(x0, yPos, br.deckHeight), suspCol, 1);
+        this.drawClippedLine(this.toCam(x0, yPos, z0), this.toCam(x1, yPos, z1), mainCol, 1.5);
+        if (i > 0) {
+          this.drawClippedLine(this.toCam(x0, yPos, z0), this.toCam(x0, yPos, br.deckHeight), suspCol, 0.9);
         }
       }
-      this.drawClippedLine(this.toCam(pLeft, yPos, topZ), this.toCam(br.x1 + 90, yPos, br.deckHeight), cableCol, 1);
-      this.drawClippedLine(this.toCam(pRight, yPos, topZ), this.toCam(br.x2 - 90, yPos, br.deckHeight), cableCol, 1);
+      // Diagonal fan cable-stays radiating from each pylon top to main & outer approach decks
+      for (let k = 1; k <= 4; k++) {
+        const reach = k * 95;
+        this.drawClippedLine(this.toCam(pLeft, yPos, topZ - k * 6), this.toCam(pLeft + reach, yPos, br.deckHeight), stayCol, 1.0);
+        this.drawClippedLine(this.toCam(pLeft, yPos, topZ - k * 6), this.toCam(pLeft - reach, yPos, br.deckHeight), stayCol, 1.0);
+        this.drawClippedLine(this.toCam(pRight, yPos, topZ - k * 6), this.toCam(pRight - reach, yPos, br.deckHeight), stayCol, 1.0);
+        this.drawClippedLine(this.toCam(pRight, yPos, topZ - k * 6), this.toCam(pRight + reach, yPos, br.deckHeight), stayCol, 1.0);
+      }
+      // Back-span anchor cables down to bridge abutments
+      this.drawClippedLine(this.toCam(pLeft, yPos, topZ), this.toCam(br.x1 + 70, yPos, br.deckHeight), mainCol, 1.3);
+      this.drawClippedLine(this.toCam(pRight, yPos, topZ), this.toCam(br.x2 - 70, yPos, br.deckHeight), mainCol, 1.3);
     }
   }
 
+  // Sculpted 3D twin-column H-frame suspension tower with shaded legs, plinths, cross-beams & X-bracing
   private drawBridgePylon(br: Bridge, px: number, time: number, dist: number): void {
-    const hw = br.width * 0.48 + 4;
-    const fog = dist > 3200 ? Math.min(0.6, ((dist - 3200) / 8600) * 0.65) : 0;
-    const botL = this.toCam(px, br.y - hw, 0);
-    const botR = this.toCam(px, br.y + hw, 0);
-    const midL = this.toCam(px, br.y - hw * 0.85, br.pylonHeight * 0.56);
-    const midR = this.toCam(px, br.y + hw * 0.85, br.pylonHeight * 0.56);
-    const topL = this.toCam(px, br.y - hw * 0.68, br.pylonHeight);
-    const topR = this.toCam(px, br.y + hw * 0.68, br.pylonHeight);
-    const avgScale = topL.fwd >= FLIGHT.NEAR_CLIP ? FLIGHT.FOV / topL.fwd : 0.3;
-    const legW = Math.max(1.5, Math.min(4.2, avgScale * 14));
-    const towerShade = blendFog('#4b2482', fog);
-    const towerLit = blendFog(br.id === 0 ? '#a8fcff' : '#ffa6dc', fog * 0.5);
-    const crossCol = blendFog(br.trimColor, fog * 0.5);
-    this.drawClippedLine(botL, topL, towerShade, legW + 1);
-    this.drawClippedLine(botR, topR, towerShade, legW + 1);
-    this.drawClippedLine(botL, topL, towerLit, Math.max(1, legW - 0.8));
-    this.drawClippedLine(botR, topR, towerLit, Math.max(1, legW - 0.8));
-    this.drawClippedLine(midL, midR, crossCol, Math.max(1, legW - 0.5));
-    this.drawClippedLine(topL, topR, crossCol, Math.max(1, legW - 0.5));
-    if (Math.sin(time * 4.5 + px) > 0) {
-      for (const tip of [topL, topR]) {
+    const hw = br.width * 0.50 + 6;
+    const pW = 14;
+    const fog = dist > 3800 ? Math.min(0.6, ((dist - 3800) / 10200) * 0.65) : 0;
+    const faceLit = blendFog('#6442a8', fog);
+    const faceShade = blendFog('#321a62', fog);
+    const trimCol = blendFog(br.trimColor, fog * 0.35);
+    const crownGlow = blendFog(br.id === 0 ? '#b5fcff' : '#ffa6dc', fog * 0.4);
+
+    // Wide concrete plinth resting in the bay with subtle foam collar
+    const plinthW = 24;
+    for (const side of [-1, 1]) {
+      const cy = br.y + side * hw;
+      this.drawClippedQuad(
+        this.toCam(px - plinthW, cy - 18, 1),
+        this.toCam(px + plinthW, cy - 18, 1),
+        this.toCam(px + plinthW, cy + 18, 1),
+        this.toCam(px - plinthW, cy + 18, 1),
+        'rgba(130, 246, 255, 0.28)',
+      );
+      // Tapered 3D column quads (bottom -> top)
+      const by0 = cy - 11;
+      const by1 = cy + 11;
+      const ty0 = cy - 7;
+      const ty1 = cy + 7;
+      const tw = pW * 0.72;
+      const c0 = this.toCam(px - pW, by0, 0);
+      const c1 = this.toCam(px + pW, by0, 0);
+      const c2 = this.toCam(px + pW, by1, 0);
+      const c3 = this.toCam(px - pW, by1, 0);
+      const ct0 = this.toCam(px - tw, ty0, br.pylonHeight);
+      const ct1 = this.toCam(px + tw, ty0, br.pylonHeight);
+      const ct2 = this.toCam(px + tw, ty1, br.pylonHeight);
+      const ct3 = this.toCam(px - tw, ty1, br.pylonHeight);
+      if (this.camY < cy) this.drawClippedQuad(c0, c1, ct1, ct0, faceShade);
+      if (this.camY > cy) this.drawClippedQuad(c3, c2, ct2, ct3, faceLit);
+      if (this.camX < px) this.drawClippedQuad(c0, c3, ct3, ct0, faceLit, trimCol, 0.9);
+      if (this.camX > px) this.drawClippedQuad(c1, c2, ct2, ct1, faceShade, trimCol, 0.9);
+      this.drawClippedLine(c0, ct0, crownGlow, 1.1);
+      this.drawClippedLine(c2, ct2, trimCol, 1.1);
+    }
+
+    // Two structural portal cross-beams & lower diagonal X-bracing uniting the twin legs
+    const midZ = br.pylonHeight * 0.56;
+    const topZ = br.pylonHeight - 10;
+    const botL = this.toCam(px, br.y - hw, br.deckHeight - 8);
+    const botR = this.toCam(px, br.y + hw, br.deckHeight - 8);
+    const lowL = this.toCam(px, br.y - hw, br.deckHeight + 24);
+    const lowR = this.toCam(px, br.y + hw, br.deckHeight + 24);
+    const midL = this.toCam(px, br.y - hw, midZ);
+    const midR = this.toCam(px, br.y + hw, midZ);
+    const topL = this.toCam(px, br.y - hw, topZ);
+    const topR = this.toCam(px, br.y + hw, topZ);
+
+    this.drawClippedLine(botL, lowR, faceLit, 1.5);
+    this.drawClippedLine(botR, lowL, faceLit, 1.5);
+    this.drawClippedLine(midL, midR, faceLit, 5.2);
+    this.drawClippedLine(midL, midR, trimCol, 1.8);
+    this.drawClippedLine(topL, topR, faceLit, 6.2);
+    this.drawClippedLine(topL, topR, crownGlow, 2.2);
+
+    // Subtle aviation beacon tips atop the two pylon crowns
+    if (Math.sin(time * 3.8 + px) > 0.1) {
+      for (const tip of [
+        this.toCam(px, br.y - hw, br.pylonHeight + 4),
+        this.toCam(px, br.y + hw, br.pylonHeight + 4),
+      ]) {
         if (tip.fwd >= FLIGHT.NEAR_CLIP) {
           const s = this.camToScreen(tip);
           this.ctx.fillStyle = '#ffffff';
@@ -1974,13 +2364,13 @@ export class NeonRenderer {
     }
   }
 
-  // Satisfying pass animation: hot flash ring, double counter-shockwaves, radial pixel diamond shards & starburst!
+  // Clean, snappy pass animation: quick snap ring, smooth expanding shockwave & light diamond sparks
   private drawRingPassBurst(ring: Ring, elapsed: number): void {
     const center = this.project(ring.x, ring.y, ring.z);
     if (!center.ok) return;
-    const t = Math.min(1, elapsed / 0.65);
+    const t = Math.min(1, elapsed / 0.58);
     const easeOut = 1 - (1 - t) * (1 - t) * (1 - t);
-    const outerR = Math.max(10, Math.min(205, ring.radius * center.scale * (0.95 + easeOut * 1.9)));
+    const outerR = Math.max(10, Math.min(280, ring.radius * center.scale * (0.98 + easeOut * 1.45)));
     const toCamX = this.camX - ring.x;
     const toCamY = this.camY - ring.y;
     const dist2 = Math.hypot(toCamX, toCamY) || 1;
@@ -1994,82 +2384,71 @@ export class NeonRenderer {
     ctx.translate(center.x, center.y);
     ctx.rotate(-this.visualRoll);
 
-    // 1. Initial blazing white radial snap ring
-    if (t < 0.28) {
-      const fAlpha = 1 - t / 0.28;
-      ctx.globalAlpha = fAlpha * 0.96;
+    // 1. Crisp initial white radial snap ring
+    if (t < 0.24) {
+      const fAlpha = 1 - t / 0.24;
+      ctx.globalAlpha = fAlpha * 0.85;
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = Math.max(3, 18 * fAlpha);
+      ctx.lineWidth = Math.max(2, 10 * fAlpha);
       ctx.beginPath();
-      ctx.ellipse(0, 0, outerR * 0.68 * aspectX, outerR * 0.68, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, outerR * 0.72 * aspectX, outerR * 0.72, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
     // 2. Primary expanding shockwave ring
-    ctx.globalAlpha = (1 - t) * 0.96;
+    ctx.globalAlpha = (1 - t) * 0.9;
     ctx.strokeStyle = primary;
-    ctx.lineWidth = Math.max(1.5, (1 - t) * 7.5);
+    ctx.lineWidth = Math.max(1.2, (1 - t) * 5.8);
     ctx.beginPath();
     ctx.ellipse(0, 0, outerR * aspectX, outerR, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 3. Crisp inner trailing counter-wave
-    ctx.globalAlpha = (1 - t) * 0.78;
+    // 3. Soft trailing inner wave
+    ctx.globalAlpha = (1 - t) * 0.62;
     ctx.strokeStyle = secondary;
-    ctx.lineWidth = Math.max(1, (1 - t) * 3.0);
+    ctx.lineWidth = Math.max(1, (1 - t) * 2.4);
     ctx.beginPath();
-    ctx.ellipse(0, 0, outerR * 0.78 * aspectX, outerR * 0.78, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, outerR * 0.82 * aspectX, outerR * 0.82, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 4. Third outer echo halo for tactile arcade punch
-    if (t > 0.08) {
-      const tt = (t - 0.08) / 0.92;
-      ctx.globalAlpha = (1 - tt) * 0.52;
-      ctx.strokeStyle = ring.kind === 'pink' ? '#32f4ff' : '#ff52b8';
-      ctx.lineWidth = Math.max(1, (1 - tt) * 3.2);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, outerR * 1.18 * aspectX, outerR * 1.18, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // 5. 16 flying diamond pixel shards rocketing outward radially
-    const shardCount = ring.passedPerfect ? 16 : 12;
+    // 4. Radial diamond pixel shards
+    const shardCount = ring.passedPerfect ? 12 : 8;
     for (let i = 0; i < shardCount; i++) {
-      const ang = (i / shardCount) * Math.PI * 2 + (ring.passedPerfect ? t * 0.55 : -t * 0.25);
-      const rad = outerR * (0.58 + easeOut * (0.55 + (i % 3) * 0.14));
+      const ang = (i / shardCount) * Math.PI * 2 + (ring.passedPerfect ? t * 0.45 : -t * 0.2);
+      const rad = outerR * (0.64 + easeOut * (0.42 + (i % 2) * 0.12));
       const sx = Math.cos(ang) * rad * aspectX;
       const sy = Math.sin(ang) * rad;
-      const sz = Math.max(2, Math.round((1 - t) * (ring.passedPerfect ? 7 : 5)));
-      ctx.globalAlpha = Math.max(0, (1 - t) * 0.98);
+      const sz = Math.max(2, Math.round((1 - t) * (ring.passedPerfect ? 5 : 4)));
+      ctx.globalAlpha = Math.max(0, (1 - t) * 0.92);
       ctx.fillStyle = i % 2 === 0 ? primary : secondary;
       ctx.beginPath();
       ctx.moveTo(sx, sy - sz);
-      ctx.lineTo(sx + sz * 0.72, sy);
+      ctx.lineTo(sx + sz * 0.7, sy);
       ctx.lineTo(sx, sy + sz);
-      ctx.lineTo(sx - sz * 0.72, sy);
+      ctx.lineTo(sx - sz * 0.7, sy);
       ctx.closePath();
       ctx.fill();
     }
 
-    // 6. Center 4-point starburst glint cross on PERFECT inner passes
-    if (ring.passedPerfect && t < 0.55) {
-      const st = 1 - t / 0.55;
-      const arm = Math.max(12, outerR * 0.62 * st);
-      ctx.globalAlpha = st * 0.92;
+    // 5. Delicate center glint cross on PERFECT inner passes
+    if (ring.passedPerfect && t < 0.36) {
+      const st = 1 - t / 0.36;
+      const arm = Math.max(8, outerR * 0.32 * st);
+      ctx.globalAlpha = st * 0.76;
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-arm, -1.5, arm * 2, 3);
-      ctx.fillRect(-1.5, -arm, 3, arm * 2);
+      ctx.fillRect(-arm, -1, arm * 2, 2);
+      ctx.fillRect(-1, -arm, 2, arm * 2);
     }
 
     ctx.restore();
   }
 
-  // Thick, chunky neon-tube pixel gates: halo, dark tube body, bright core, travelling dashes,
-  // 4 cardinal marker lights, clear inner PERFECT ring, target lock-on brackets, & grand final spire gate!
+  // Clean, luminous neon-tube pixel gates with true close-range perspective scaling,
+  // hollow inner PERFECT ring, smooth travelling dashes, cardinal lights & grand final spire gate.
   private drawRing(ring: Ring, isActive: boolean, ahead: number, time: number): void {
     const center = this.project(ring.x, ring.y, ring.z);
     if (!center.ok) return;
-    if (center.x < -190 || center.x > BUF_W + 190 || center.y < -190 || center.y > BUF_H + 190) return;
+    if (center.x < -300 || center.x > BUF_W + 300 || center.y < -300 || center.y > BUF_H + 300) return;
 
     const ctx = this.ctx;
     const isMissed = Boolean(ring.missed && isActive);
@@ -2094,8 +2473,9 @@ export class NeonRenderer {
       }
     }
 
-    const outerR = Math.max(6, Math.min(148, ring.radius * center.scale));
-    const innerR = Math.max(3, Math.min(62, ring.innerRadius * center.scale));
+    // Allow rings to expand naturally past the cockpit frame when flying through them
+    const outerR = Math.max(6, Math.min(275, ring.radius * center.scale));
+    const innerR = Math.max(3, Math.min(116, ring.innerRadius * center.scale));
     const toCamX = this.camX - ring.x;
     const toCamY = this.camY - ring.y;
     const dist2 = Math.hypot(toCamX, toCamY) || 1;
@@ -2103,11 +2483,14 @@ export class NeonRenderer {
     const normY = -Math.cos(ring.heading);
     const dot = Math.abs((toCamX * normX + toCamY * normY) / dist2);
     const aspectX = Math.max(0.46, 0.36 + dot * 0.64);
+
+    // Calm, steady breathing pulse (no jittery strobe when close)
     const pulse = isActive
-      ? 1 + Math.sin(time * 5.0) * 0.028
+      ? 1 + Math.sin(time * 4.5) * 0.025
       : ahead === 1
-      ? 1 + Math.sin(time * 4.2) * 0.038 // Next ring gently pulses to guide the eye!
+      ? 1 + Math.sin(time * 3.8) * 0.032
       : 1;
+
     const rx = outerR * aspectX * pulse;
     const ry = outerR * pulse;
     const alpha = isMissed
@@ -2117,8 +2500,8 @@ export class NeonRenderer {
       : ring.isFinal
       ? 0.72 + Math.sin(time * 4) * 0.14
       : ahead === 1
-      ? 0.62 + Math.sin(time * 4.2) * 0.08
-      : 0.32;
+      ? 0.58 + Math.sin(time * 3.8) * 0.08
+      : 0.3;
 
     const cyan = isMissed ? '#3a7a88' : '#32f4ff';
     const cyanBody = '#0b4e68';
@@ -2131,23 +2514,26 @@ export class NeonRenderer {
     ctx.translate(center.x, center.y);
     ctx.rotate(-this.visualRoll);
 
-    const strokeBand = (rX: number, rY: number, lw: number, c1: string, c2: string, swap = false) => {
+    const strokeBand = (rX: number, rY: number, lw: number, c1: string, c2: string, swap = false, isDashed = false) => {
       const aCol = swap ? c2 : c1;
       const bCol = swap ? c1 : c2;
       ctx.lineWidth = Math.max(1, lw);
-      ctx.lineCap = 'round';
       if (ring.kind === 'cyan') {
+        ctx.lineCap = isDashed ? 'butt' : 'round';
         ctx.strokeStyle = aCol;
         ctx.beginPath();
         ctx.ellipse(0, 0, rX, rY, 0, 0, Math.PI * 2);
         ctx.stroke();
       } else if (ring.kind === 'pink') {
+        ctx.lineCap = isDashed ? 'butt' : 'round';
         ctx.strokeStyle = bCol;
         ctx.beginPath();
         ctx.ellipse(0, 0, rX, rY, 0, 0, Math.PI * 2);
         ctx.stroke();
       } else {
+        // Use butt caps on split half-ellipses so the cyan/pink seam stays razor-clean
         const startOffset = -Math.PI * 0.3;
+        ctx.lineCap = 'butt';
         ctx.strokeStyle = aCol;
         ctx.beginPath();
         ctx.ellipse(0, 0, rX, rY, 0, startOffset, startOffset + Math.PI);
@@ -2159,45 +2545,45 @@ export class NeonRenderer {
       }
     };
 
-    // Thick chunky pixel neon gate profile: outer halo -> darker body -> bright neon tube -> hot white core
-    const lwMain = isActive ? Math.max(2.6, Math.min(8.0, outerR * 0.11)) : Math.max(1.6, Math.min(4.8, outerR * 0.085));
-    const lwInner = Math.max(1.4, lwMain * 0.62);
+    // Crisp neon-tube gate profile: soft outer glow -> dark body -> bright tube -> hot white core
+    const lwMain = isActive ? Math.max(2.4, Math.min(8.5, outerR * 0.088)) : Math.max(1.6, Math.min(4.8, outerR * 0.075));
+    const lwInner = Math.max(1.3, lwMain * 0.58);
 
-    ctx.globalAlpha = alpha * (isActive ? 0.18 : 0.09);
-    strokeBand(rx, ry, lwMain * 3.4, cyan, pink);
-    ctx.globalAlpha = alpha * (isActive ? 0.36 : 0.18);
-    strokeBand(rx, ry, lwMain * 2.0, cyan, pink);
+    ctx.globalAlpha = alpha * (isActive ? 0.18 : 0.08);
+    strokeBand(rx, ry, lwMain * 3.1, cyan, pink);
+    ctx.globalAlpha = alpha * (isActive ? 0.34 : 0.16);
+    strokeBand(rx, ry, lwMain * 1.9, cyan, pink);
     ctx.globalAlpha = alpha * 0.96;
     strokeBand(rx, ry, lwMain * 1.15, cyanBody, pinkBody);
     ctx.globalAlpha = alpha;
-    strokeBand(rx, ry, lwMain * 0.82, cyan, pink);
-    strokeBand(rx, ry, Math.max(1, lwMain * 0.30), cyanHot, pinkHot);
+    strokeBand(rx, ry, lwMain * 0.8, cyan, pink);
+    strokeBand(rx, ry, Math.max(1, lwMain * 0.28), cyanHot, pinkHot);
 
-    // Animated dashes travelling around the active / next / final gate
+    // Smooth travelling dashes around the active / next / final ring
     if (rx > 10 && (isActive || ahead === 1 || ring.isFinal)) {
       ctx.save();
-      ctx.globalAlpha = alpha * 0.92;
-      ctx.setLineDash([Math.max(3, lwMain * 1.4), Math.max(5, lwMain * 2.2)]);
-      ctx.lineDashOffset = -time * (isActive ? 28 : 16);
-      strokeBand(rx, ry, Math.max(1, lwMain * 0.38), '#ffffff', '#ffe6f6');
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.setLineDash([Math.max(3, lwMain * 1.4), Math.max(6, lwMain * 2.5)]);
+      ctx.lineDashOffset = -time * (isActive ? 26 : 14);
+      strokeBand(rx, ry, Math.max(1, lwMain * 0.34), '#ffffff', '#ffe6f6', false, true);
       ctx.restore();
     }
 
-    // Crisp inner PERFECT core target ring
-    const iPulse = isActive ? 1 + Math.sin(time * 7.2) * 0.05 : 1;
+    // Crisp hollow inner PERFECT core target ring (unobstructed center sightline)
+    const iPulse = isActive ? 1 + Math.sin(time * 5.2) * 0.035 : 1;
     const irx = innerR * aspectX * iPulse;
     const iry = innerR * iPulse;
     if (iry > 3) {
-      ctx.globalAlpha = alpha * (isActive ? 0.24 : 0.10);
-      strokeBand(irx, iry, lwInner * 2.8, cyan, pink, true);
-      ctx.globalAlpha = alpha * (isActive ? 1 : 0.78);
+      ctx.globalAlpha = alpha * (isActive ? 0.22 : 0.09);
+      strokeBand(irx, iry, lwInner * 2.6, cyan, pink, true);
+      ctx.globalAlpha = alpha * (isActive ? 0.96 : 0.72);
       strokeBand(irx, iry, lwInner, cyan, pink, true);
-      strokeBand(irx, iry, Math.max(0.9, lwInner * 0.34), cyanHot, pinkHot, true);
+      strokeBand(irx, iry, Math.max(0.9, lwInner * 0.32), cyanHot, pinkHot, true);
     }
 
     // Four cardinal neon marker lights around the ring rim
     if (rx > 9) {
-      const mSize = isActive ? Math.max(2, Math.min(5, Math.round(lwMain * 0.75))) : 2;
+      const mSize = isActive ? Math.max(2, Math.min(5, Math.round(lwMain * 0.68))) : 2;
       const halfM = Math.floor(mSize * 0.5);
       ctx.globalAlpha = alpha;
       const cardinals: Array<[number, number, string]> = [
@@ -2209,30 +2595,6 @@ export class NeonRenderer {
       for (const [mx, my, mCol] of cardinals) {
         ctx.fillStyle = mCol;
         ctx.fillRect(Math.round(mx) - halfM, Math.round(my) - halfM, mSize, mSize);
-      }
-    }
-
-    // Four-corner target lock-on brackets highlighting the active ring cleanly in the air (no ground circle!)
-    if (isActive && rx > 12 && !isMissed) {
-      const bPad = Math.max(5, Math.min(12, lwMain * 1.55)) + Math.sin(time * 6.5) * 2.2;
-      const bx = rx + bPad;
-      const by = ry + bPad;
-      const bArm = Math.max(5, Math.min(14, outerR * 0.24));
-      ctx.globalAlpha = 0.88;
-      ctx.strokeStyle = ring.kind === 'pink' ? '#ff7ad0' : '#7ef9ff';
-      ctx.lineWidth = 1.6;
-      const corners: Array<[number, number]> = [
-        [-1, -1],
-        [1, -1],
-        [1, 1],
-        [-1, 1],
-      ];
-      for (const [cxDir, cyDir] of corners) {
-        ctx.beginPath();
-        ctx.moveTo(cxDir * (bx - bArm), cyDir * by);
-        ctx.lineTo(cxDir * bx, cyDir * by);
-        ctx.lineTo(cxDir * bx, cyDir * (by - bArm));
-        ctx.stroke();
       }
     }
 
@@ -2250,79 +2612,131 @@ export class NeonRenderer {
     ctx.restore();
   }
 
-  // Unmistakable chunky 2D pixel-art inflatable pink flamingo balloon + string & basket!
+  // Unmistakable inflatable pink flamingo balloon with true perspective scaling, ground shadow & tether beam
+  // (never clamps too large at distance and never resembles a music note!)
   private drawFlamingoBalloon(bl: FlamingoBalloon, time: number): void {
-    const bob = Math.sin(time * 2.5 + bl.phase) * 8;
-    const sway = Math.cos(time * 1.8 + bl.phase) * 6;
-    const p = this.project(bl.x + sway, bl.y, bl.z + bob);
-    if (!p.ok || p.x < -36 || p.x > BUF_W + 36) return;
+    const bob = Math.sin(time * 2.5 + bl.phase) * 7;
+    const sway = Math.cos(time * 1.8 + bl.phase) * 5;
+    const bx = bl.x + sway;
+    const by = bl.y;
+    const bz = bl.z + bob;
+    const p = this.project(bx, by, bz);
+    if (!p.ok || p.x < -48 || p.x > BUF_W + 48) return;
 
     const ctx = this.ctx;
-    const s = Math.max(0.7, Math.min(2.4, p.scale * 1.25));
-    const head = this.toCam(bl.x + sway, bl.y, bl.z + bob - 14);
-    const tail = this.toCam(bl.x, bl.y, Math.max(0, bl.z - 64));
-    this.drawClippedLine(head, tail, 'rgba(255, 198, 232, 0.55)', 1);
+
+    // 1. Soft elliptical shadow directly on the ground or water beneath the balloon for true depth perception
+    const gnd = this.project(bl.x, bl.y, 2);
+    if (gnd.ok && gnd.y > this.horizonY + 2 && gnd.y < BUF_H) {
+      const shR = Math.max(3, Math.min(24, bl.radius * gnd.scale * 0.62));
+      ctx.save();
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = '#090318';
+      ctx.beginPath();
+      ctx.ellipse(gnd.x, gnd.y, shR, shR * 0.34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = '#ff4eb8';
+      ctx.beginPath();
+      ctx.ellipse(gnd.x, gnd.y, shR * 0.52, shR * 0.18, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2. Visible tether cord + soft vertical neon guide beam straight down to balcony/ground anchor
+    const anchorZ = Math.max(2, bl.baseZ - 64);
+    const beamTop = this.toCam(bx, by, bz - 10);
+    const beamBot = this.toCam(bl.x, bl.y, anchorZ);
+    const beamGlowW = Math.max(1.8, Math.min(7, p.scale * 14));
+    this.drawClippedLine(beamTop, beamBot, 'rgba(255, 86, 186, 0.22)', beamGlowW);
+    this.drawClippedLine(beamTop, beamBot, 'rgba(255, 226, 244, 0.72)', 1.1);
+
+    // 3. True distance-accurate scale (no fake large floor so near vs far is instantly obvious!)
+    const s = Math.max(0.32, Math.min(3.1, p.scale * 1.48));
+    const pulse = 0.55 + Math.sin(time * 4.5 + bl.phase) * 0.25;
 
     ctx.save();
     ctx.translate(Math.round(p.x), Math.round(p.y));
+
+    // Soft pink atmospheric rim halo behind silhouette so it pops sharply against night skyline & sky
+    const haloR = Math.max(5, Math.round(16 * s));
+    const halo = ctx.createRadialGradient(0, -2 * s, 1, 0, -2 * s, haloR);
+    halo.addColorStop(0.0, `rgba(255, 78, 184, ${(0.36 * pulse).toFixed(3)})`);
+    halo.addColorStop(0.6, `rgba(255, 130, 214, ${(0.16 * pulse).toFixed(3)})`);
+    halo.addColorStop(1.0, 'rgba(255, 78, 184, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, -2 * s, haloR, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.scale(s, s);
 
-    // Thin string + tiny wicker gondola basket below the inflatable flamingo
+    // Thin string & wicker gondola basket anchored beneath the flamingo belly
+    ctx.fillStyle = '#090318';
+    ctx.fillRect(-4, 11, 7, 6);
     ctx.fillStyle = '#ffe0f2';
     ctx.fillRect(-1, 5, 1, 7);
-    ctx.fillStyle = '#4e246e';
+    ctx.fillStyle = '#532574';
     ctx.fillRect(-3, 12, 5, 4);
     ctx.fillStyle = '#6cf7ff';
     ctx.fillRect(-3, 12, 5, 1);
 
-    // Tail feather tuft (left rear)
-    ctx.fillStyle = '#d91b86';
-    ctx.fillRect(-10, -2, 3, 4);
-    ctx.fillStyle = '#ff6bc8';
-    ctx.fillRect(-11, -3, 2, 2);
+    // High-contrast dark outline backing so silhouette reads cleanly from afar (horizontal flamingo profile!)
+    ctx.fillStyle = '#120426';
+    ctx.fillRect(-13, -4, 5, 6);  // tail outline
+    ctx.fillRect(-9, -6, 17, 12); // plump oval body outline
+    ctx.fillRect(5, -13, 5, 9);   // lower-mid S-neck outline
+    ctx.fillRect(6, -18, 9, 6);   // head + beak outline
+    ctx.fillRect(13, -15, 4, 5);  // hooked beak outline
 
-    // Chunky oval inflatable flamingo body
+    // Tail feather fan (left rear)
+    ctx.fillStyle = '#d41a84';
+    ctx.fillRect(-12, -3, 4, 4);
+    ctx.fillStyle = '#ff6ec8';
+    ctx.fillRect(-11, -3, 3, 2);
+
+    // Chunky wide horizontal flamingo body
     ctx.fillStyle = '#ff2ea0';
-    ctx.fillRect(-7, -3, 13, 8);
-    ctx.fillRect(-5, -4, 9, 10);
-    ctx.fillStyle = '#d91b86';
-    ctx.fillRect(-5, 3, 9, 2);
+    ctx.fillRect(-8, -4, 15, 8);
+    ctx.fillRect(-6, -5, 11, 10);
+    // Warm shaded underbelly
+    ctx.fillStyle = '#c8167c';
+    ctx.fillRect(-6, 2, 11, 3);
 
-    // Folded wing silhouette with crisp cyan & white inflatable highlights
+    // Folded wing silhouette with bright cyan/white inflatable highlight ridge
     ctx.fillStyle = '#ff72c9';
-    ctx.fillRect(-5, -1, 7, 4);
-    ctx.fillStyle = '#ffeaf7';
-    ctx.fillRect(-4, -2, 4, 2);
-    ctx.fillStyle = '#8ef9ff';
-    ctx.fillRect(-2, -3, 3, 1);
+    ctx.fillRect(-6, -2, 8, 4);
+    ctx.fillStyle = '#fff0fa';
+    ctx.fillRect(-5, -3, 5, 2);
+    ctx.fillStyle = '#7ff9ff';
+    ctx.fillRect(-3, -4, 4, 1);
 
-    // Long curved S-neck rising up & leaning forward (right)
+    // Classic horizontal-forward curved S-neck (distinctly bird-shaped, never a vertical music-note stem!)
     ctx.fillStyle = '#ff2ea0';
-    ctx.fillRect(4, -5, 3, 4);
-    ctx.fillRect(5, -9, 3, 5);
-    ctx.fillRect(3, -13, 3, 5);
-    ctx.fillRect(4, -16, 3, 4);
-    // Neck highlight edge
-    ctx.fillStyle = '#ff96d6';
-    ctx.fillRect(4, -12, 1, 4);
-    ctx.fillRect(6, -8, 1, 3);
+    ctx.fillRect(4, -5, 4, 4);
+    ctx.fillRect(6, -9, 3, 5);
+    ctx.fillRect(5, -13, 4, 5);
+    ctx.fillRect(7, -16, 4, 4);
+    // Bright specular neck ridge
+    ctx.fillStyle = '#ffa4dd';
+    ctx.fillRect(6, -12, 1, 3);
+    ctx.fillRect(7, -8, 1, 3);
 
-    // Small round head
-    ctx.fillStyle = '#ff4ab6';
-    ctx.fillRect(4, -17, 6, 4);
-    ctx.fillRect(5, -18, 4, 1);
-    // Crisp dark eye with cyan glint
+    // Small round flamingo head & dark eye with crisp glint
+    ctx.fillStyle = '#ff52b8';
+    ctx.fillRect(7, -17, 6, 4);
+    ctx.fillRect(8, -18, 4, 1);
     ctx.fillStyle = '#090318';
-    ctx.fillRect(8, -16, 1, 1);
+    ctx.fillRect(11, -16, 1, 1);
     ctx.fillStyle = '#8ef9ff';
-    ctx.fillRect(7, -17, 1, 1);
+    ctx.fillRect(10, -17, 1, 1);
 
-    // Classic downward-hooked flamingo beak (white base + sharp black tip!)
+    // Classic downward-hooked flamingo beak (white base + black tip)
     ctx.fillStyle = '#fff5fb';
-    ctx.fillRect(10, -16, 3, 2);
-    ctx.fillStyle = '#120624';
-    ctx.fillRect(12, -15, 2, 3);
-    ctx.fillRect(11, -13, 2, 1);
+    ctx.fillRect(13, -16, 2, 2);
+    ctx.fillStyle = '#120426';
+    ctx.fillRect(14, -15, 2, 3);
+    ctx.fillRect(13, -12, 2, 1);
 
     ctx.restore();
   }
@@ -2332,11 +2746,23 @@ export class NeonRenderer {
     if (!p.ok) return;
     const alpha = Math.max(0, pt.life / pt.maxLife);
     const sz = Math.max(1, Math.min(7, Math.round(pt.size * p.scale)));
-    this.ctx.save();
-    this.ctx.globalAlpha = alpha;
-    this.ctx.fillStyle = pt.color;
-    this.ctx.fillRect(Math.round(p.x - sz * 0.5), Math.round(p.y - sz * 0.5), sz, sz);
-    this.ctx.restore();
+    const ctx = this.ctx;
+    const px = Math.round(p.x);
+    const py = Math.round(p.y);
+    ctx.save();
+    if (sz >= 2 && pt.kind !== 'smoke') {
+      ctx.globalAlpha = alpha * 0.34;
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(px - sz, py - sz, sz * 2, sz * 2);
+    }
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = pt.color;
+    ctx.fillRect(px - Math.floor(sz * 0.5), py - Math.floor(sz * 0.5), sz, sz);
+    if (sz >= 3 && pt.kind !== 'smoke') {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(px - 1, py - 1, 2, 2);
+    }
+    ctx.restore();
   }
 
   private renderSpeedLines(time: number, intensity: number): void {
@@ -2440,30 +2866,60 @@ export class NeonRenderer {
 
     ctx.save();
 
-    // 1. Subtle curved canopy plexiglass frame struts & glass glare at outer corners
-    ctx.fillStyle = 'rgba(18, 6, 40, 0.92)';
+    // 1. Sleek curved canopy frame struts with rivets & warm/neon glass reflections
+    const pillarGradL = ctx.createLinearGradient(0, 260, 18, 326);
+    pillarGradL.addColorStop(0.0, 'rgba(34, 10, 56, 0.94)');
+    pillarGradL.addColorStop(1.0, 'rgba(10, 3, 24, 0.98)');
+    ctx.fillStyle = pillarGradL;
     ctx.beginPath();
-    ctx.moveTo(0, 276);
-    ctx.lineTo(14, 326);
+    ctx.moveTo(0, 252);
+    ctx.lineTo(11, 252);
+    ctx.lineTo(22, 322);
     ctx.lineTo(0, 336);
     ctx.closePath();
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(UI_W, 276);
-    ctx.lineTo(UI_W - 14, 326);
+    ctx.moveTo(UI_W, 252);
+    ctx.lineTo(UI_W - 11, 252);
+    ctx.lineTo(UI_W - 22, 322);
     ctx.lineTo(UI_W, 336);
     ctx.closePath();
     ctx.fill();
 
-    // Delicate diagonal plexiglass reflections along the canopy edge
-    ctx.strokeStyle = 'rgba(142, 249, 255, 0.14)';
+    // Canopy neon rim reflections catching the sunset horizon & cyan city glow
+    ctx.strokeStyle = 'rgba(255, 86, 186, 0.42)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(11, 252);
+    ctx.lineTo(22, 322);
+    ctx.moveTo(UI_W - 11, 252);
+    ctx.lineTo(UI_W - 22, 322);
+    ctx.stroke();
+
+    // Rivets along canopy pillars
+    ctx.fillStyle = 'rgba(142, 249, 255, 0.62)';
+    for (let r = 0; r < 3; r++) {
+      ctx.fillRect(4 + r * 3, 266 + r * 18, 2, 2);
+      ctx.fillRect(UI_W - 6 - r * 3, 266 + r * 18, 2, 2);
+    }
+
+    // Curved plexiglass glare reflections sweeping softly across outer windscreen glass
+    ctx.save();
+    ctx.strokeStyle = 'rgba(164, 252, 255, 0.11)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(24, 262);
+    ctx.quadraticCurveTo(44, 294, 62, 318);
+    ctx.moveTo(UI_W - 24, 262);
+    ctx.quadraticCurveTo(UI_W - 44, 294, UI_W - 62, 318);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 168, 224, 0.08)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(14, 278);
-    ctx.lineTo(36, 326);
-    ctx.moveTo(UI_W - 14, 278);
-    ctx.lineTo(UI_W - 36, 326);
+    ctx.moveTo(34, 268);
+    ctx.quadraticCurveTo(56, 296, 78, 318);
     ctx.stroke();
+    ctx.restore();
 
     // 2. Sculpted rounded painted nose cowling peeking over center glareshield + whisper-light prop blur
     const cowlCx = 320 - bankShift;
@@ -2540,7 +2996,7 @@ export class NeonRenderer {
     ctx.closePath();
     ctx.fill();
 
-    // Recessed matte dark anodized instrument bay
+    // Recessed matte dark anodized instrument bay + warm amber & neon cyan under-glareshield backlighting
     ctx.fillStyle = '#080216';
     ctx.beginPath();
     ctx.moveTo(166, 324);
@@ -2553,6 +3009,14 @@ export class NeonRenderer {
     ctx.lineTo(166, UI_H);
     ctx.closePath();
     ctx.fill();
+
+    const bayGlow = ctx.createLinearGradient(0, 299, 0, 358);
+    bayGlow.addColorStop(0.0, 'rgba(255, 134, 198, 0.16)');
+    bayGlow.addColorStop(0.28, 'rgba(255, 178, 128, 0.08)');
+    bayGlow.addColorStop(0.65, 'rgba(72, 236, 255, 0.05)');
+    bayGlow.addColorStop(1.0, 'rgba(8, 2, 22, 0)');
+    ctx.fillStyle = bayGlow;
+    ctx.fillRect(168, 300, 304, 58);
 
     // Outer magenta brow neon trim + crisp electric cyan inner pinstripe
     ctx.strokeStyle = '#ff3ea8';
@@ -2588,17 +3052,27 @@ export class NeonRenderer {
     for (const [rx, ry] of rivets) ctx.fillRect(rx, ry, 2, 2);
 
     // 4. Full 5-gauge single-seater flight suite!
-    // Left primary: KTS Airspeed Indicator
     this.drawAirspeedGauge(198, 330, 21, plane.speed);
-    // Left secondary: VSI Vertical Speed Indicator (climb/dive rate)
     const vsiNorm = Math.max(-1, Math.min(1, (plane.vz || Math.sin(plane.pitch) * plane.speed) / 95));
     this.drawVsiGauge(247, 335, 15, vsiNorm);
-    // Centerpiece hero: Gyro Artificial Horizon Ball
     this.drawArtificialHorizon(320, 325, 25, plane.pitch, this.visualRoll);
-    // Right secondary: Rotating HDG Compass Rose
     this.drawCompassRose(393, 335, 15, heading);
-    // Right primary: Dual-needle ALT Altimeter
     this.drawAltimeterGauge(442, 330, 21, plane.z * 3);
+
+    // Crisp subtle curved glass glare highlight arcs across all 5 dials
+    ctx.strokeStyle = 'rgba(220, 252, 255, 0.16)';
+    ctx.lineWidth = 1.4;
+    for (const [gx, gy, gr] of [
+      [198, 330, 18],
+      [247, 335, 12],
+      [320, 325, 21],
+      [393, 335, 12],
+      [442, 330, 18],
+    ] as Array<[number, number, number]>) {
+      ctx.beginPath();
+      ctx.arc(gx, gy, gr, Math.PI * 1.12, Math.PI * 1.56);
+      ctx.stroke();
+    }
 
     // 5. Flanking annunciator warning & status LEDs
     const isStall = plane.speed < FLIGHT.STALL_SPEED + 14;
@@ -3006,12 +3480,11 @@ export class NeonRenderer {
     );
     drawPixelText(ctx, '[R]', 192, 27, PAL.TEXT_CYAN, 1, 'right');
 
-    // TOP-RIGHT timer & score box (or Free Explore district readout)
+    // TOP-RIGHT timer & score box (or Free Explore neutral flight readout — no district labels)
     if (game.isFreeMode) {
-      const district = this.getDistrictName(plane.x, plane.y);
       this.drawHudBox(UI_W - 166, 8, 156, 34, '#46f2ff');
       drawPixelText(ctx, 'FREE EXPLORE', UI_W - 158, 14, PAL.TEXT_CYAN, 1);
-      drawPixelText(ctx, district, UI_W - 158, 27, PAL.TEXT_PINK_BRIGHT, 1);
+      drawPixelText(ctx, `SPD ${Math.round(plane.speed)}  ALT ${Math.round(plane.z * 3)}`, UI_W - 158, 27, PAL.TEXT_PINK_BRIGHT, 1);
     } else {
       const lowTime = game.timeLeft <= 10;
       const timerFlash = lowTime && Math.sin(game.time * 14) > 0;
@@ -3057,13 +3530,13 @@ export class NeonRenderer {
     drawPixelText(ctx, `SPD ${Math.round(plane.speed)}`, 18, 289, PAL.TEXT_CYAN, 1);
     drawPixelText(ctx, `ALT ${Math.round(plane.z * 3)}`, 18, 301, PAL.TEXT_PINK, 1);
 
-    // Next-ring directional chevron & miss countdown
+    // Next-ring pulsing dot-trail tracker & miss countdown
     const activeRing = game.isFreeMode ? undefined : game.rings[game.currentRingIndex];
     if (activeRing && game.mode === 'PLAYING') {
       const rp = this.project(activeRing.x, activeRing.y, activeRing.z);
       const dx = activeRing.x - plane.x;
       const dy = activeRing.y - plane.y;
-      const dist = Math.round(Math.hypot(dx, dy));
+      const dist = Math.round(Math.hypot(dx, dy) * 0.25);
       const worldAngle = Math.atan2(dx, -dy);
       let rel = worldAngle - heading;
       while (rel > Math.PI) rel -= Math.PI * 2;
@@ -3074,8 +3547,7 @@ export class NeonRenderer {
       const ay = 30;
 
       if (game.isOffTrack) {
-        const missPulse = 12 + Math.sin(game.time * 14) * 3.2;
-        this.drawArrowChevron(ax, ay, rel, missPulse, '#4cf4ff', Math.sin(game.time * 14) > 0 ? '#ffffff' : '#ff4fb8');
+        this.drawDotTrailIndicator(ax, ay, rel, 15, game.time, true);
         const remain = Math.max(0, FLIGHT.MISS_TELEPORT_TIME - game.missedTimer);
         drawPixelTextOutlined(ctx, `RETURN ${remain.toFixed(1)}S`, ax, 48, PAL.TEXT_CYAN, PAL.BLACK, 1, 'center');
         const bw = 94;
@@ -3087,7 +3559,7 @@ export class NeonRenderer {
         ctx.fillStyle = '#4cf2ff';
         ctx.fillRect(ax - bw / 2 + 1, 60, Math.round(Math.max(0, (bw - 2) * (remain / FLIGHT.MISS_TELEPORT_TIME))), 4);
       } else if (offScreen || Math.abs(rel) > 0.25) {
-        this.drawArrowChevron(ax, ay, rel, 10, '#53f3ff', '#ff4fb8');
+        this.drawDotTrailIndicator(ax, ay, rel, 12, game.time, false);
         drawPixelTextOutlined(ctx, `${dist}M`, ax, 45, PAL.TEXT_CYAN, PAL.BLACK, 1, 'center');
       } else {
         drawPixelTextOutlined(ctx, `${dist}M`, ax, 22, PAL.TEXT_CYAN, PAL.BLACK, 1, 'center');
@@ -3196,29 +3668,30 @@ export class NeonRenderer {
     }
   }
 
-  private drawArrowChevron(
+  // Subtle pulsing pixel dot-trail ring tracker (zero arrows/chevrons)
+  private drawDotTrailIndicator(
     cx: number,
     cy: number,
     relAngle: number,
-    size: number,
-    fillCol: string,
-    outlineCol: string,
+    span: number,
+    time: number,
+    urgent: boolean,
   ): void {
     const ctx = this.ctx;
+    const speed = urgent ? 10 : 6;
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(relAngle);
-    ctx.fillStyle = fillCol;
-    ctx.strokeStyle = outlineCol;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, -size);
-    ctx.lineTo(size * 0.72, size * 0.55);
-    ctx.lineTo(0, size * 0.16);
-    ctx.lineTo(-size * 0.72, size * 0.55);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    for (let i = 0; i < 5; i++) {
+      const t = i / 4;
+      const yPos = Math.round(span * 0.65 - t * span * 1.45);
+      const pulse = Math.sin(time * speed - i * 0.9) > 0;
+      const sz = i === 4 ? (pulse ? 4 : 3) : pulse ? 3 : 2;
+      const half = Math.floor(sz * 0.5);
+      ctx.globalAlpha = pulse ? 0.9 : 0.4;
+      ctx.fillStyle = urgent && i === 4 && pulse ? '#ffffff' : i % 2 === 0 ? '#8ef9ff' : '#ff72c9';
+      ctx.fillRect(-half, yPos - half, sz, sz);
+    }
     ctx.restore();
   }
 
@@ -3560,24 +4033,5 @@ export class NeonRenderer {
 
     this.drawHudBox(326, 276, 198, 28, PAL.TEXT_PINK, 0.9);
     drawPixelTextOutlined(ctx, '[F] FREE EXPLORE', 425, 287, PAL.TEXT_PINK_BRIGHT, PAL.BLACK, 1, 'center');
-  }
-
-  private getDistrictName(wx: number, wy: number): string {
-    const tx = wx * WORLD_TO_DESIGN;
-    const ty = wy * WORLD_TO_DESIGN;
-    if (tx < 420 && ty >= 220 && ty <= 520) return 'INTL AIRPORT';
-    if (tx >= 200 && tx <= 450 && ty >= 565 && ty <= 800) return 'GOLF LINKS';
-    if (tx >= 540 && tx <= 730 && ty >= 1580 && ty <= 1890) return 'HARBOR PORT';
-    if (tx >= 250 && tx <= 760 && ty >= 520 && ty <= 1580) return 'DOWNTOWN';
-    if (tx >= 760 && tx <= 1220) {
-      if (ty < 640) return 'SOLARIS KEY';
-      if (ty < 920) return 'STAR KEY';
-      if (ty < 1340) return 'PALM KEY';
-      return 'CORAL KEY';
-    }
-    if (tx > 1520 || tx < 140) return 'OPEN OCEAN';
-    if (ty < 290) return 'LIGHTHOUSE PT';
-    if (ty > 1560) return 'SOUTH CAPE';
-    return 'NEON STRIP';
   }
 }
